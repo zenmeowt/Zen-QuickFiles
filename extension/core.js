@@ -25,5 +25,28 @@
     return [d.getUint32(0,true),d.getUint32(4,true),d.getUint32(8,true),Math.min(b.length,12)];
   };
   const size = n => n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(0)+' KB' : (n/1048576).toFixed(1)+' MB';
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size};
+  const DEFAULT_PREFS=Object.freeze({layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false});
+  function normalizePrefs(value){
+    const p=value&&typeof value==='object'?value:{};
+    const gridSize=typeof p.gridSize==='number'&&Number.isFinite(p.gridSize)?Math.max(80,Math.min(200,Math.round(p.gridSize/10)*10)):DEFAULT_PREFS.gridSize;
+    return {
+      layout:p.layout==='list'?'list':'grid',gridSize,
+      theme:['dark','light','system'].includes(p.theme)?p.theme:'dark',
+      sort:['recent','oldest','name','name-desc','largest','smallest'].includes(p.sort)?p.sort:'recent',
+      previews:p.previews!==false,sizes:p.sizes!==false,hideIncompatible:p.hideIncompatible===true
+    };
+  }
+  function sortItems(items,mode){
+    const byName=(a,b)=>String(a.name||'').localeCompare(String(b.name||''),undefined,{numeric:true,sensitivity:'base'});
+    const recent=(a,b)=>(b.time||0)-(a.time||0)||byName(a,b);
+    const compare={
+      recent,oldest:(a,b)=>(a.time||0)-(b.time||0)||byName(a,b),
+      name:(a,b)=>byName(a,b)||recent(a,b),
+      'name-desc':(a,b)=>byName(b,a)||recent(a,b),
+      largest:(a,b)=>(b.size||0)-(a.size||0)||recent(a,b),
+      smallest:(a,b)=>(a.size||0)-(b.size||0)||recent(a,b)
+    };
+    return [...items].sort(compare[mode]||recent);
+  }
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems};
 })();

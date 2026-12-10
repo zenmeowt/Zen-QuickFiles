@@ -28,3 +28,22 @@ test('WASM exports match header packing if compiled',async t=>{
  assert.equal(instance.exports.classify(...C.header(Uint8Array.from([137,80,78,71,13,10,26,10]))),1);
  assert.equal(instance.exports.classify(...C.header(new Uint8Array([0,1,2]))),0);
 });
+
+test('appearance preferences normalize safely and preserve valid settings',()=>{
+ assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false});
+ assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true});
+ assert.equal(C.normalizePrefs({gridSize:999}).gridSize,200);
+ assert.equal(C.normalizePrefs({gridSize:-50}).gridSize,80);
+ assert.equal(C.normalizePrefs({gridSize:'160',theme:'invalid'}).gridSize,120);
+ assert.equal(C.normalizePrefs({theme:'invalid'}).theme,'dark');
+});
+test('file sort modes do not mutate the original history',()=>{
+ const items=[{name:'Image 10.png',time:1,size:30},{name:'Image 2.png',time:3,size:10},{name:'B.png',time:2,size:20}];
+ assert.deepEqual(C.sortItems(items,'recent').map(x=>x.time),[3,2,1]);
+ assert.deepEqual(C.sortItems(items,'oldest').map(x=>x.time),[1,2,3]);
+ assert.deepEqual(C.sortItems(items,'name').map(x=>x.name),['B.png','Image 2.png','Image 10.png']);
+ assert.deepEqual(C.sortItems(items,'name-desc').map(x=>x.name),['Image 10.png','Image 2.png','B.png']);
+ assert.deepEqual(C.sortItems(items,'largest').map(x=>x.size),[30,20,10]);
+ assert.deepEqual(C.sortItems(items,'smallest').map(x=>x.size),[10,20,30]);
+ assert.deepEqual(items.map(x=>x.time),[1,3,2]);
+});

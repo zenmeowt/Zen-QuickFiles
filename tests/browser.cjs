@@ -39,6 +39,17 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     const {model}=await cdp.send('DOM.getBoxModel',{nodeId:node.nodeId});
     const q=model.border;await page.mouse.click((q[0]+q[4])/2,(q[1]+q[5])/2);
   }
+  async function control(attribute,value){
+    const nodes=await waitNodes(n=>attr(n,attribute)!==undefined&&(value===undefined||attr(n,attribute)===value));
+    await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:nodes[0].nodeId});
+    return nodes[0];
+  }
+  async function clickControl(attribute,value){await clickNode(await control(attribute,value));}
+  const panelNode=()=>waitNodes(n=>attr(n,'role')==='dialog'&&attr(n,'data-layout')!==undefined).then(n=>n[0]);
+  async function waitAppearance(key,value){
+    for(let i=0;i<80;i++){if(attr(await panelNode(),key)===String(value))return;await page.waitForTimeout(100);}
+    throw Error('Appearance did not update: '+key+'='+value);
+  }
   const cached=n=>attr(n,'data-qf-key')?.startsWith('cached:');
   const ok=n=>attr(n,'data-qf-confirm')!==undefined;
   async function writeImage(color){
@@ -85,6 +96,39 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal(await page.locator('#hidden').evaluate(n=>n.files.length),0,'Selection must not attach before OK');
   const selected=await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2);
   assert.equal(selected.length,2);
+  // Customize the layout while the website's outside-click handlers are active.
+  await clickControl('data-qf-settings');
+  await clickControl('data-qf-option','layout:list');
+  await waitAppearance('data-layout','list');
+  await clickControl('data-qf-option','layout:grid');
+  const range=await control('data-qf-grid-size');
+  const {model:rangeBox}=await cdp.send('DOM.getBoxModel',{nodeId:range.nodeId});
+  const r=rangeBox.content,y=(r[1]+r[5])/2;
+  // Actual mouse drag, not programmatic value assignment.
+  await page.mouse.move(r[0]+(r[2]-r[0])*.34,y);
+  await page.mouse.down();await page.mouse.move(r[0]+(r[2]-r[0])*.88,y,{steps:8});await page.mouse.up();
+  const gridSize=Number(attr(await panelNode(),'data-grid-size'));
+  assert.ok(gridSize>=160&&gridSize<=200,'Grid slider did not update: '+gridSize);
+  await clickControl('data-qf-option','theme:light');
+  await waitAppearance('data-theme','light');
+  await clickControl('data-qf-toggle','sizes');
+  await waitAppearance('data-sizes','false');
+  await clickControl('data-qf-toggle','previews');
+  await waitAppearance('data-previews','false');
+  await clickControl('data-qf-option','sort:name');
+  await waitAppearance('data-sort','name');
+  await clickControl('data-qf-option','layout:list');
+  await waitAppearance('data-layout','list');
+  await clickControl('data-qf-settings');
+  assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2)).length,2,'Settings lost file selection');
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+  for(let i=0;i<80;i++){
+    const stored=await worker.evaluate(async()=> (await chrome.storage.local.get('qfAppearance')).qfAppearance);
+    if(stored?.layout==='list'&&stored.gridSize===gridSize&&stored.theme==='light'&&stored.sizes===false&&stored.previews===false&&stored.sort==='name')break;
+    if(i===79)throw Error('Display preferences not persisted: '+JSON.stringify(stored));
+    await page.waitForTimeout(100);
+  }
+  console.log('PASS: grid/list, real grid slider drag, theme, sorting, thumbnail and size toggles, selection preserved');
   assert.equal(await page.evaluate(()=>window.seen),0,'Picker events leaked into website capture listeners');
   assert.equal(await page.locator('#modal').count(),1,'Website upload dialog closed before OK');
   await clickNode((await waitNodes(ok))[0]);
@@ -99,6 +143,13 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await page.evaluate(()=>{window.autoClose=false;});
   // Single-file input allows only one selected item.
   await page.locator('#direct').click();await waitNodes(cached,2);
+  await waitAppearance('data-layout','list');await waitAppearance('data-grid-size',gridSize);
+  await waitAppearance('data-theme','light');await waitAppearance('data-sizes','false');
+  await clickControl('data-qf-settings');await clickControl('data-qf-reset');
+  await waitAppearance('data-layout','grid');await waitAppearance('data-grid-size',120);
+  await waitAppearance('data-theme','dark');await waitAppearance('data-sizes','true');
+  await clickControl('data-qf-settings');
+  console.log('PASS: appearance persists across picker reopen, reset restores defaults');
   for(let i=0;i<2;i++){const nodes=await waitNodes(cached,2);await clickNode(nodes[i]);}
   assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true')).length,1);
   await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
