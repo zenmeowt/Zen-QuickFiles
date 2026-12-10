@@ -1,8 +1,8 @@
 'use strict';
 if (!globalThis.QFCore) importScripts('core.js');
 const api=globalThis.browser || chrome, C=QFCore;
-const MAX_CACHE=6*1024*1024, MAX_TOTAL=24*1024*1024, MAX_FILE=32*1024*1024;
-let dbPromise, wasmPromise, writes=Promise.resolve();
+const MAX_CACHE=16*1024*1024, MAX_TOTAL=64*1024*1024, MAX_FILE=32*1024*1024;
+let dbPromise, wasmPromise, offscreenPromise, writes=Promise.resolve();
 function db() {
   if (!dbPromise) dbPromise=new Promise((resolve,reject)=>{
     const r=indexedDB.open('zen-quickfiles',1);
@@ -29,9 +29,9 @@ async function classify(b) {
   } catch { return 0; }
 }
 async function cache(m) {
-  if(typeof m.data!=='string'||m.data.length>Math.ceil(MAX_CACHE/3)*4) throw Error('Cache limit: 6 MB per file.');
+  if(typeof m.data!=='string'||m.data.length>Math.ceil(MAX_CACHE/3)*4) throw Error('Cache limit: 16 MB per file.');
   const b=C.bytes(m.data);
-  if(!b.length||b.length>MAX_CACHE) throw Error('Cache limit: 6 MB per file.');
+  if(!b.length||b.length>MAX_CACHE) throw Error('Cache limit: 16 MB per file.');
   const kind=await classify(b);
   const type=String(m.type||'').slice(0,128);
   const types=['','image/png','image/jpeg','image/gif','image/webp','application/pdf','application/zip'];
@@ -43,7 +43,7 @@ async function cache(m) {
   const thumb=kind>=1&&kind<=4&&typeof m.thumb==='string'&&m.thumb.length<65000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb)?m.thumb:null;
   const entry={id,name:filename,type:resolved,size:b.length,time:Date.now(),thumb,data:m.data};
   return serial(async()=>{
-    const all=(await query('readonly',s=>s.getAll())).filter(x=>x.id!==id).sort((a,b)=>b.time-a.time);
+    const all=(await query('readonly',s=>s.getAll())).filter(x=>x.id!==id).map(meta).sort((a,b)=>b.time-a.time);
     let sum=entry.size,count=1; const remove=[];
     for(const x of all){if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}}
     await query('readwrite',s=>{for(const k of remove)s.delete(k);s.put(entry);});
@@ -58,16 +58,37 @@ async function downloads() {
     return {id:x.id,name:C.name(x.filename),type:x.mime||C.mime(x.filename),size:Math.max(0,x.fileSize||x.totalBytes||0),time:Date.parse(x.endTime||x.startTime)||0,thumb:icon};
   }));
 }
+async function offscreen(op,args={}) {
+  if(!api.offscreen?.createDocument)throw Error('Browser does not provide an offscreen extension document.');
+  if(!offscreenPromise)offscreenPromise=(async()=>{
+    const contexts=await api.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT'],documentUrls:[api.runtime.getURL('offscreen.html')]});
+    if(!contexts.length)await api.offscreen.createDocument({url:'offscreen.html',reasons:['CLIPBOARD','BLOBS'],justification:'Read clipboard files when the user opens the picker and read user-selected local downloads.'});
+  })().finally(()=>{offscreenPromise=null;});
+  await offscreenPromise;
+  const r=await api.runtime.sendMessage({destination:'qf-offscreen',op,...args});
+  if(!r?.ok)throw Error(r?.error||'Extension document unavailable.');
+  return r.value;
+}
+async function clipboard(){
+  if(typeof document!=='undefined'&&globalThis.QFClipboard)return QFClipboard.encode(await QFClipboard.readPrivileged());
+  return offscreen('clipboard');
+}
 async function readDownload(id) {
   if(!Number.isInteger(id))throw Error('Invalid download');
   const [d]=await api.downloads.search({id});
-  if(!d||d.state!=='complete'||d.exists===false)throw Error('Download is no longer available.');
+  if(!d||d.state!=='complete')throw Error('Download record is no longer available. Use Browse files.');
   if(d.fileSize>MAX_FILE)throw Error('Large file — use Browse files.');
   const allowed=await api.permissions.contains({origins:['file:///*']}).catch(()=>false);
   if(!allowed)throw Error('Local file access is not enabled. Enable access or use Browse files.');
+  const url=C.fileURL(d.filename), info={name:C.name(d.filename),type:d.mime||C.mime(d.filename)};
   let r;
-  try{r=await fetch(C.fileURL(d.filename));}catch{throw Error('Browser denied local file access. Use Browse files or add the file to history.');}
-  if(!r.ok||!r.body)throw Error('Cannot read this download. Use Browse files.');
+  try{r=await fetch(url);if(!r.ok||!r.body)throw Error('Local fetch unavailable');}
+  catch{
+    // Chromium service workers cannot always fetch file:// URLs. Try the extension
+    // document after the same permission and download-history checks.
+    try{const value=await offscreen('read-local',{url});return {...info,data:value.data};}
+    catch{throw Error('Download file is missing or browser denied access. Enable file URL access, or use Browse files / Add to history.');}
+  }
   const reader=r.body.getReader(), chunks=[];let total=0;
   try {while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>MAX_FILE){await reader.cancel();throw Error('Large file — use Browse files.');}chunks.push(value);}}
   finally{reader.releaseLock();}
@@ -76,7 +97,8 @@ async function readDownload(id) {
 }
 async function handle(m) {
   switch(m?.op){
-    case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time).map(meta),downloads:ds,auto:settings.auto===true};}
+    case 'clipboard': return clipboard();
+    case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time).map(meta),downloads:ds,auto:settings.auto!==false};}
     case 'cache': return cache(m);
     case 'cached': {if(typeof m.id!=='string')throw Error('Invalid item');const x=await query('readonly',s=>s.get(m.id));if(!x)throw Error('File was removed from history.');return x;}
     case 'clear': return serial(()=>query('readwrite',s=>s.clear()));
@@ -87,7 +109,7 @@ async function handle(m) {
   }
 }
 api.runtime.onMessage.addListener((m,sender,reply)=>{
-  if(sender.id!==api.runtime.id||sender.tab?.incognito)return false;
+  if(m?.destination==='qf-offscreen'||sender.id!==api.runtime.id||sender.tab?.incognito)return false;
   handle(m).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
   return true;
 });

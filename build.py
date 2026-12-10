@@ -22,7 +22,7 @@ base = {
                "default_icon": {str(n): f"icons/icon-{n}.png" for n in (16, 32, 48, 128)}},
     "content_scripts": [{
         "matches": ["http://*/*", "https://*/*"],
-        "js": ["core.js", "panel.js", "content.js"],
+        "js": ["core.js", "clipboard-reader.js", "panel.js", "content.js"],
         "run_at": "document_start", "all_frames": True
     }, {
         "matches": ["http://*/*", "https://*/*"],
@@ -43,9 +43,10 @@ for browser in ("chromium", "firefox"):
     manifest = dict(base)
     if browser == "chromium":
         manifest["background"] = {"service_worker": "background.js"}
+        manifest["permissions"] = base["permissions"] + ["offscreen"]
         manifest["minimum_chrome_version"] = "120"
     else:
-        manifest["background"] = {"scripts": ["core.js", "background.js"]}
+        manifest["background"] = {"scripts": ["core.js", "clipboard-reader.js", "background.js"]}
         manifest["browser_specific_settings"] = {
             "gecko": {"id": "zen-quickfiles@zenmeowt", "strict_min_version": "128.0",
                       "data_collection_permissions": {"required": ["none"]}}
