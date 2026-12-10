@@ -33,8 +33,8 @@
     if(u.protocol!=='file:'||u.host||u.pathname==='/'||/^\/[A-Za-z]:\/$/.test(u.pathname))throw Error('Choose a specific folder, not a drive root.');
     return value;
   }
-  async function request(url,maxBytes=8*1024*1024){
-    if(typeof url!=='string'||!url.startsWith('file:///')||!await allowed())throw Error('File URL access is not enabled in extension settings.');
+  async function request(url,maxBytes=8*1024*1024,authorized=false){
+    if(typeof url!=='string'||!url.startsWith('file:///')||(!authorized&&!await allowed()))throw Error('File URL access is not enabled in extension settings.');
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest();xhr.open('GET',url);xhr.responseType='blob';xhr.timeout=12000;
       xhr.onprogress=e=>{if(e.loaded>maxBytes){reject(Error('File or directory listing exceeds the size limit.'));xhr.abort();}};
@@ -43,6 +43,6 @@
       xhr.send();
     });
   }
-  async function list(url){return parse(await (await request(url)).text());}
+  async function list(url,authorized=false){return parse(await (await request(url,8*1024*1024,authorized)).text());}
   globalThis.QFFolderIndex={parse,allowed,directoryURL,list,request,safeName};
 })();

@@ -88,7 +88,7 @@ async function readDownload(id) {
   catch{
     // Chromium service workers cannot always fetch file:// URLs. Try the extension
     // document after the same permission and download-history checks.
-    try{const value=await offscreen('read-local',{url});return {...info,data:value.data};}
+    try{const value=await authorizedLocal('read-local',{url});return {...info,data:value.data};}
     catch{throw Error('Download file is missing or browser denied access. Enable file URL access, or use Browse files / Add to history.');}
   }
   const reader=r.body.getReader(), chunks=[];let total=0;
@@ -98,9 +98,13 @@ async function readDownload(id) {
   return {name:C.name(d.filename),type:d.mime||C.mime(d.filename),data:C.base64(b)};
 }
 // Only the configured directory path is supplied by the folder module.
+async function authorizedLocal(op,args){
+  if(!globalThis.QFFolderIndex||!await QFFolderIndex.allowed())throw Error('File URL access is not enabled in extension settings.');
+  return offscreen(op,args);
+}
 const folderServices={
-  localIndex:url=>offscreen('folder-index',{url}),
-  localRead:(url,maxBytes=MAX_FILE)=>offscreen('read-local',{url,maxBytes})
+  localIndex:url=>authorizedLocal('folder-index',{url}),
+  localRead:(url,maxBytes=MAX_FILE)=>authorizedLocal('read-local',{url,maxBytes})
 };
 api.runtime.onInstalled.addListener(()=>{globalThis.QFFolder?.cleanup().catch(()=>{});});
 async function handle(m) {
