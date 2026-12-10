@@ -22,13 +22,14 @@ base = {
                "default_icon": {str(n): f"icons/icon-{n}.png" for n in (16, 32, 48, 128)}},
     "content_scripts": [{
         "matches": ["http://*/*", "https://*/*"],
-        "js": ["core.js", "clipboard-reader.js", "panel.js", "content.js"],
+        "js": ["core.js", "content.js"],
         "run_at": "document_start", "all_frames": True
     }, {
         "matches": ["http://*/*", "https://*/*"],
         "js": ["page-hook.js"], "run_at": "document_start",
         "world": "MAIN", "all_frames": True
     }],
+    "web_accessible_resources": [{"resources": ["picker.html"], "matches": ["http://*/*", "https://*/*"]}],
     "content_security_policy": {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"},
     "incognito": "not_allowed"
 }

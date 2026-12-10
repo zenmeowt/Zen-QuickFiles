@@ -95,7 +95,55 @@ async function readDownload(id) {
   const b=new Uint8Array(total);let off=0;for(const c of chunks){b.set(c,off);off+=c.length;}
   return {name:C.name(d.filename),type:d.mime||C.mime(d.filename),data:C.base64(b)};
 }
-async function handle(m) {
+const sessionKey=(tab,frame)=>'qf-session:'+tab+':'+frame;
+const pickerURL=api.runtime.getURL('picker.html');
+function fromPicker(sender){return typeof sender.url==='string'&&sender.url.split('#')[0]===pickerURL;}
+function isToken(t){return typeof t==='string'&&/^[0-9a-f]{48}$/.test(t);}
+async function sessionRequest(m,sender){
+  if(!isToken(m.token)||!Number.isInteger(sender.tab?.id)||!Number.isInteger(sender.frameId))throw Error('Invalid picker session.');
+  const tab=sender.tab.id, frame=sender.frameId;
+  if(m.op==='session-open'||m.op==='session-end'){
+    if(fromPicker(sender)||!/^https?:/.test(sender.url||''))throw Error('Invalid website session.');
+    const key=sessionKey(tab,frame);
+    if(m.op==='session-open'){
+      const record={token:m.token,tab,frame,accept:String(m.accept||'').slice(0,4096),multiple:m.multiple===true,created:Date.now()};
+      await api.storage.session.set({[key]:record});
+      return true;
+    }
+    const old=(await api.storage.session.get(key))[key];
+    if(old?.token===m.token)await api.storage.session.remove(key);
+    return true;
+  }
+  if(!fromPicker(sender))throw Error('Only the extension picker can confirm files.');
+  const sessions=await api.storage.session.get(null);
+  const record=Object.values(sessions).find(r=>r&&r.token===m.token&&r.tab===tab&&Date.now()-r.created<2*60*60*1000);
+  if(!record||record.frame===frame)throw Error('Picker session expired. Reopen the website upload dialog.');
+  const key=sessionKey(record.tab,record.frame);
+  if(record.pickerFrame!==undefined&&record.pickerFrame!==frame)throw Error('Picker frame does not match.');
+  if(m.op==='session-info'){
+    await api.storage.session.set({[key]:{...record,pickerFrame:frame}});
+    return {accept:record.accept,multiple:record.multiple};
+  }
+  if(record.pickerFrame!==frame)throw Error('Picker was not initialized.');
+  const action=m.op==='session-ready'?'ready':m.op==='session-close'?'close':m.op==='session-browse'?'browse':m.op==='session-attach'?'attach':null;
+  if(!action)throw Error('Unknown picker action.');
+  const r=await api.tabs.sendMessage(record.tab,{destination:'qf-content',token:record.token,action,items:action==='attach'?m.items:undefined},{frameId:record.frame});
+  if(!r?.ok)throw Error(r?.error||'Website upload field is unavailable.');
+  return true;
+}
+api.tabs.onRemoved.addListener(tab=>{
+  api.storage.session.get(null).then(records=>api.storage.session.remove(Object.keys(records).filter(k=>k.startsWith('qf-session:'+tab+':')))).catch(()=>{});
+});
+async function handle(m,sender) {
+  if(typeof m?.op==='string'&&m.op.startsWith('session-'))return sessionRequest(m,sender);
+  // The web-accessible picker cannot access local data until it has been bound
+  // to a session opened by a real website file-input interaction.
+  if(fromPicker(sender)){
+    if(!isToken(m.session))throw Error('No authorized picker session.');
+    const sessions=await api.storage.session.get(null);
+    const valid=Object.values(sessions).some(r=>r&&r.token===m.session&&r.tab===sender.tab?.id&&r.pickerFrame===sender.frameId&&Date.now()-r.created<2*60*60*1000);
+    if(!valid)throw Error('Picker session expired.');
+  }
   switch(m?.op){
     case 'clipboard': return clipboard();
     case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time).map(meta),downloads:ds,auto:settings.auto!==false};}
@@ -110,6 +158,6 @@ async function handle(m) {
 }
 api.runtime.onMessage.addListener((m,sender,reply)=>{
   if(m?.destination==='qf-offscreen'||sender.id!==api.runtime.id||sender.tab?.incognito)return false;
-  handle(m).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
+  handle(m,sender).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
   return true;
 });
