@@ -12,10 +12,10 @@
     const target=await request('session-info');
     globalThis.QFSession=token;
     const root=document.querySelector('#app').attachShadow({mode:'open'});
-    const close=()=>request('session-close').catch(()=>{});
-    QFPanel.mount(root,{target,isolated:true,onClose:close,browse:()=>request('session-browse'),onAttach:items=>request('session-attach',{items})});
+    const close=()=>request('session-close').catch(e=>{const status=root.querySelector('[role=status]');if(status)status.textContent=e.message;console.warn('Zen QuickFiles close failed:',e.message);});
     await request('session-ready');
+    QFPanel.mount(root,{target,isolated:true,onClose:close,browse:()=>request('session-browse'),onAttach:items=>request('session-attach',{items})});
   }catch(e){
-    const error=document.createElement('p');error.id='error';error.textContent='Zen QuickFiles: '+e.message;document.body.append(error);
+    const error=document.createElement('p');error.id='error';error.textContent='Zen QuickFiles: '+e.message;console.warn(error.textContent);document.body.append(error);
   }
 })();

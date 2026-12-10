@@ -6,7 +6,7 @@ const {createServer}=require('node:http');
 const {mkdtemp,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const path=require('node:path');
-const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file"><div id="modal" role="dialog"><input id="hidden" type="file" multiple hidden><button id="custom">Browse files</button><button id="picker">Show picker</button></div><input id="folder" type="file" webkitdirectory><script>window.outside=0;window.changes=0;custom.onclick=()=>document.querySelector("#hidden").click();picker.onclick=()=>document.querySelector("#hidden").showPicker();document.addEventListener("pointerdown",e=>{if(!modal.contains(e.target)){window.outside++;if(window.autoClose)modal.remove();}},true);document.addEventListener("click",e=>{if(!modal.contains(e.target)&&window.autoClose){window.outside++;modal.remove();}},true);document.addEventListener("change",e=>{if(e.target.id==="hidden")window.changes++;});</script>';
+const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file"><div id="modal" role="dialog"><input id="hidden" type="file" multiple hidden><button id="custom">Browse files</button><button id="picker">Show picker</button></div><input id="folder" type="file" webkitdirectory><script>window.outside=0;window.changes=0;window.allPointer=0;document.addEventListener("pointerdown",()=>window.allPointer++,true);custom.onclick=()=>document.querySelector("#hidden").click();picker.onclick=()=>document.querySelector("#hidden").showPicker();document.addEventListener("pointerdown",e=>{if(!modal.contains(e.target)){window.outside++;if(window.autoClose)modal.remove();}},true);document.addEventListener("click",e=>{if(!modal.contains(e.target)&&window.autoClose){window.outside++;modal.remove();}},true);document.addEventListener("change",e=>{if(e.target.id==="hidden")window.changes++;});</script>';
 (async()=>{
  const server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end(html);});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -16,6 +16,8 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   const ext=path.resolve('dist/chromium');
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+ext,'--load-extension='+ext]});
   const page=await context.newPage();page.setDefaultTimeout(10000);
+  page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log('BROWSER:',m.text());});
+  page.on('pageerror',e=>console.log('PAGE ERROR:',e.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
   const host=page.locator('[data-zen-quickfiles-picker]');
@@ -49,8 +51,10 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   for(const selector of ['#direct','#custom','#picker']){
     await page.locator(selector).click();const f=await frame();
     assert.equal(opened,0);
+    console.log('Testing Cancel for',selector);
+    await f.evaluate(()=>{window.qfTestClicks=[];document.addEventListener('click',e=>window.qfTestClicks.push({trusted:e.isTrusted,button:e.composedPath().find(n=>n.nodeName==='BUTTON')?.textContent}),true);});
     await f.getByRole('button',{name:'Cancel',exact:true}).click();
-    await host.waitFor({state:'detached'});
+    try{await host.waitFor({state:'detached'});}catch(e){console.log('Cancel diagnostic',await f.evaluate(()=>({clicks:window.qfTestClicks,status:document.querySelector('#app').shadowRoot.querySelector('[role=status]').textContent})).catch(e=>String(e)));throw e;}
   }
   await page.locator('#custom').click();
   let f=await frame();
@@ -77,12 +81,12 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await f.getByRole('button',{name:'Cancel',exact:true}).click();await host.waitFor({state:'detached'});
   await writeImage('#0000ff');
   await page.locator('#custom').click();f=await frame();await waitCached(f,2);
-  await page.evaluate(()=>{window.autoClose=true;window.outside=0;});
+  await page.evaluate(()=>{window.autoClose=true;window.outside=0;window.allPointer=0;});
   // Deliberately replace the input while the extension is open.
   await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());});
   await cached(f).nth(0).click();await cached(f).nth(1).click();
   assert.equal(await page.locator('#modal').count(),1,'Website modal closed when selecting a file');
-  assert.equal(await page.evaluate(()=>window.outside),0,'Picker clicks leaked into website');
+  assert.equal(await page.evaluate(()=>window.outside),0,'Picker clicks leaked into website');assert.equal(await page.evaluate(()=>window.allPointer),0,'Website received pointer events from picker');
   assert.equal(await page.locator('#hidden').evaluate(n=>n.files.length),0,'Files attached before OK');
   assert.equal(await f.locator('[data-qf-key][aria-pressed=true]').count(),2);
   await confirm(f).click();await host.waitFor({state:'detached'});

@@ -157,7 +157,7 @@
     const s=current;
     if(sender.id!==api.runtime.id||!s||m?.destination!=='qf-content'||m.token!==s.token)return false;
     if(m.action==='ready'){s.ready=true;clearTimeout(s.timer);reply({ok:true});return false;}
-    if(m.action==='close'){reply({ok:true});close(s);return false;}
+    if(m.action==='close'){reply({ok:true});setTimeout(()=>close(s),0);return true;}
     if(m.action==='browse'){
       try{browse(s);reply({ok:true});}
       catch(e){
