@@ -1,4 +1,5 @@
 """Generate browser-specific, dependency-free extension bundles."""
+import base64
 import json
 import tomllib
 from icons import generate_icons
@@ -40,6 +41,12 @@ for browser in ("chromium", "firefox"):
     shutil.copytree(ROOT / "extension", output)
     shutil.copyfile(WASM, output / "core.wasm")
     generate_icons(output / "icons")
+    panel = output / "panel.js"
+    source = panel.read_text(encoding="utf-8")
+    marker = "__QF_BRAND_PNG__"
+    assert source.count(marker) == 1, "Expected one header logo marker"
+    logo_data = base64.b64encode((output / "icons/icon-128.png").read_bytes()).decode("ascii")
+    panel.write_text(source.replace(marker, "data:image/png;base64," + logo_data), encoding="utf-8")
     manifest = dict(base)
     if browser == "chromium":
         manifest["background"] = {"service_worker": "background.js"}
@@ -61,6 +68,7 @@ for browser in ("chromium", "firefox"):
         assert z.testzip() is None
         assert "manifest.json" in z.namelist() and "core.wasm" in z.namelist()
         assert len(z.namelist()) == len(set(z.namelist()))
+        assert ("data:image/png;base64," + base64.b64encode(z.read("icons/icon-128.png")).decode("ascii")).encode("ascii") in z.read("panel.js"), "Header logo must match the packaged PNG"
         for n in (16, 32, 48, 128):
             assert z.read(f"icons/icon-{n}.png")[:8] == b"\x89PNG\r\n\x1a\n"
     print(archive.name, archive.stat().st_size, "bytes")

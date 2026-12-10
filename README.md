@@ -33,3 +33,5 @@ Output: dist/chromium/, dist/firefox/ and corresponding ZIP files. Rust/WASM cla
 
 ## UI design
 The picker uses local inline SVG icons (no icon fonts or remote assets), a 4 px spacing scale, theme tokens, responsive grid and container queries. Reference: [Google Chrome Modern Web Guidance — icons](https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/ui-atoms/icons.md) and [responsive design](https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/css/responsive-design.md). Browser regression checks cover icon dimensions, alignment, responsive overflow and existing upload behavior.
+
+The header displays the same original PNG logo as the browser toolbar and extension manifest, with a matching vector fallback for websites that block embedded images. The build verifies the embedded PNG matches the packaged icon byte for byte.

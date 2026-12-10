@@ -58,6 +58,23 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
       return r.result.value;
     }finally{await cdp.send('Runtime.releaseObject',{objectId:object.objectId});}
   }
+  const expectedLogo='data:image/png;base64,'+require('node:fs').readFileSync(path.join(ext,'icons/icon-128.png')).toString('base64');
+  async function verifyBrand(){
+    const node=await panelNode();
+    for(let i=0;i<80;i++){
+      const info=await geometry(node,String(function(){
+        const mark=this.querySelector('.mark'),img=mark.querySelector('img');
+        const r=mark.getBoundingClientRect();
+        return {src:img?.getAttribute('src'),loaded:img?.naturalWidth===128&&mark.dataset.loaded==='true',
+          visible:img&&getComputedStyle(img).visibility==='visible',text:mark.textContent.trim(),w:r.width,h:r.height};
+      }));
+      assert.equal(info.text,'','Header must not contain a text logo');
+      assert.equal(info.src,expectedLogo,'Header must use the actual packaged logo');
+      if(info.loaded&&info.visible){assert.ok(info.w>=36&&info.w<=40&&info.w===info.h);return;}
+      await page.waitForTimeout(100);
+    }
+    throw Error('Packaged header PNG did not load');
+  }
   async function verifyLayout(){
     const node=await panelNode();
     const g=await geometry(node,String(function(){
@@ -113,7 +130,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await writeImage('#0000ff');
   await page.locator('#custom').click();
   await waitNodes(cached,2);
-  await verifyLayout();
+  await verifyLayout();await verifyBrand();
   // Recreate the upload field while the picker is open; page capture listeners must not see picker clicks.
   await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());window.seen=0;window.autoClose=true;});
   // Select multiple files via real user clicks. Do not attach until OK.
@@ -197,6 +214,33 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickControl('data-qf-option','layout:list');await clickControl('data-qf-settings');await verifyLayout();
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: vector icon geometry, search spacing, no horizontal overflow, desktop and narrow viewport');
+  // Open the actual toolbar document and inspect its closed shadow via CDP.
+  const workerURL=(context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')).url();
+  const origin=workerURL.slice(0,workerURL.lastIndexOf('/'));
+  const popupPage=await context.newPage();
+  try{
+    await popupPage.goto(origin+'/popup.html');
+    const popupCDP=await context.newCDPSession(popupPage);
+    await popupCDP.send('DOM.enable');
+    let imageNode;
+    for(let i=0;i<80;i++){
+      const {root}=await popupCDP.send('DOM.getDocument',{depth:-1,pierce:true});
+      imageNode=find(root,n=>attr(n,'data-qf-brand')!==undefined)[0];
+      if(imageNode)break;
+      await popupPage.waitForTimeout(100);
+    }
+    assert.ok(imageNode,'Toolbar popup logo missing');
+    assert.equal(attr(imageNode,'src'),expectedLogo);
+    const {object}=await popupCDP.send('DOM.resolveNode',{nodeId:imageNode.nodeId});
+    for(let i=0;i<80;i++){
+      const r=await popupCDP.send('Runtime.callFunctionOn',{objectId:object.objectId,functionDeclaration:'function(){return this.naturalWidth===128&&getComputedStyle(this).visibility==="visible"&&this.parentElement.textContent.trim()==="";}',returnByValue:true});
+      if(r.result.value)break;
+      if(i===79)throw Error('Toolbar logo failed to load');
+      await popupPage.waitForTimeout(100);
+    }
+    await popupCDP.send('Runtime.releaseObject',{objectId:object.objectId});
+  }finally{await popupPage.close();}
+  console.log('PASS: exact packaged PNG logo in picker and toolbar popup, no text badge');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});
