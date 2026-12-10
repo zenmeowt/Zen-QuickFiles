@@ -7,7 +7,7 @@
   async function send(op,args={}){const r=await api.runtime.sendMessage({op,...args});if(!r?.ok)throw Error(r?.error||'Extension is unavailable. Reload the page.');return r.value;}
   const trusted=(fn)=>e=>{if(e.isTrusted)fn(e);};
   function mount(root,{target=null,onClose=()=>{},browse=()=>{},popup=false}={}) {
-    const style=el('style');style.textContent=css;root.append(style);
+    try{const sheet=new CSSStyleSheet();sheet.replaceSync(css);root.adoptedStyleSheets=[sheet];}catch{const style=el('style');style.textContent=css;root.append(style);}
     const shell=el('div',popup?'popup':'overlay'), panel=el('section','panel');shell.append(panel);root.append(shell);
     panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Zen QuickFiles');
     const top=el('div','top');top.append(el('div','brand','Zen QuickFiles'));
@@ -24,7 +24,7 @@
     if(target)actions.append(button('Browse files',browse,'primary'));
     actions.append(button('Add to history',()=>file.click(),'small'),button('Clear history',async()=>{try{await send('clear');await refresh();status.textContent='History cleared.';}catch(e){status.textContent=e.message;}},'small'));
     const access=button('Enable download file access',async()=>{try{const ok=await api.permissions.request({origins:['file:///*']});status.textContent=ok?'Permission granted. Chromium may also require Allow access to file URLs in extension settings.':'Permission not granted. Use Browse files.';}catch{status.textContent='This browser does not support local download reads. Use Browse files.';}},'small');
-    footer.append(el('div','sub','Files stay local. Paste images here with Ctrl+V.'));if(target||popup)footer.append(access);
+    footer.append(el('div','sub','Files stay local. Paste images here with Ctrl+V.'));if(popup)footer.append(access);else footer.append(el('div','sub','To enable local download reads, open the Zen QuickFiles toolbar popup.'));
     let state={files:[],downloads:[],auto:false},busy=false,refreshId=0;
     function tile(item,source){
       const compatible=!target||C.accept(item.name,item.type,target.accept);
@@ -51,7 +51,7 @@
     async function store(blob,filename){
       if(!blob.size||blob.size>6*1024*1024)throw Error('Cache limit: 6 MB per file. Use Browse files for larger files.');
       const data=C.base64(new Uint8Array(await blob.arrayBuffer()));
-      await send('cache',{name:filename,type:blob.type,data,thumb:await thumb(blob)});
+      await send('cache',{name:filename,type:blob.type,data,thumb:await thumb(blob),clipboard:filename.startsWith('Clipboard-')});
     }
     async function run(fn){if(busy)return;busy=true;read.disabled=true;try{await fn();await refresh();}catch(e){status.textContent=e.message||'Operation failed.';}finally{busy=false;read.disabled=false;}}
     function capture(){return run(async()=>{
@@ -59,7 +59,7 @@
       let list;try{list=await navigator.clipboard.read();}catch{throw Error('Clipboard read blocked. Paste an image here with Ctrl+V.');}
       let count=0;
       for(const item of list){const type=item.types.find(t=>/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(t));if(!type)continue;const blob=await item.getType(type);await store(blob,'Clipboard-'+Date.now()+'.'+type.split('/')[1].replace('jpeg','jpg'));count++;}
-      status.textContent=count?'Clipboard image added.':'No supported image in clipboard. Paste a file if your browser exposes it.';
+      status.textContent=count?'Clipboard image captured.':'No supported image in clipboard. Paste a file if your browser exposes it.';
     });}
     file.addEventListener('change',trusted(()=>{const selected=Array.from(file.files||[]);file.value='';run(async()=>{let count=0;for(const f of selected){await store(f,f.name);count++;}status.textContent=count+' file(s) added.';});}));
     shell.addEventListener('paste',trusted(e=>{const files=Array.from(e.clipboardData?.files||[]);if(!files.length)return;e.preventDefault();e.stopPropagation();run(async()=>{for(const f of files)await store(f,f.name||'Clipboard.png');status.textContent='Clipboard files added.';});}));

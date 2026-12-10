@@ -39,7 +39,7 @@ async function cache(m) {
   const resolved=kind>=1&&kind<=4?types[kind]:type||C.mime(m.name);
   const filename=C.name(m.name).slice(0,255);
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
-  const id=hash+':'+filename;
+  const id=hash+':'+(m.clipboard===true?'clipboard':filename);
   const thumb=kind>=1&&kind<=4&&typeof m.thumb==='string'&&m.thumb.length<65000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb)?m.thumb:null;
   const entry={id,name:filename,type:resolved,size:b.length,time:Date.now(),thumb,data:m.data};
   return serial(async()=>{
@@ -87,7 +87,7 @@ async function handle(m) {
   }
 }
 api.runtime.onMessage.addListener((m,sender,reply)=>{
-  if(sender.id!==api.runtime.id)return false;
+  if(sender.id!==api.runtime.id||sender.tab?.incognito)return false;
   handle(m).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
   return true;
 });

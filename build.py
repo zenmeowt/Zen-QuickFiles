@@ -41,8 +41,6 @@ for browser in ("chromium", "firefox"):
             "gecko": {"id": "zen-quickfiles@zenmeowt", "strict_min_version": "128.0",
                       "data_collection_permissions": {"required": ["none"]}}
         }
-        # Firefox uses a different incognito manifest value set; omit unsupported value.
-        manifest.pop("incognito", None)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     archive = DIST / ("zen-quickfiles-" + browser + ".zip")
     with ZipFile(archive, "w", ZIP_DEFLATED) as z:
