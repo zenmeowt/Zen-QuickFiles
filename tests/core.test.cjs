@@ -47,3 +47,15 @@ test('file sort modes do not mutate the original history',()=>{
  assert.deepEqual(C.sortItems(items,'smallest').map(x=>x.size),[10,20,30]);
  assert.deepEqual(items.map(x=>x.time),[1,3,2]);
 });
+
+require('../extension/folder-index.js');
+test('directory listing is parsed as inert metadata',()=>{
+ const html='<script>start("/Downloads");</script>\n<script>addRow("Photo #1.png","Photo%20%231.png",0,42949672960,"40 GB",1700000000,"date");</script>\n<script>addRow("Subfolder","Subfolder",1,0,"",0,"");</script>\n<script>addRow("../escape","../escape",0,3,"",0,"");</script>\n<script>addRow("bad.txt","bad.txt",0,3,"",0,globalThis.bad=true);</script>';
+ const r=QFFolderIndex.parse(html);
+ assert.equal(r.files.length,1);assert.equal(r.files[0].size,42949672960);
+ assert.equal(r.files[0].time,1700000000000);assert.equal(r.files[0].name,'Photo #1.png');
+ assert.equal(globalThis.bad,undefined);
+ assert.throws(()=>QFFolderIndex.parse('<html>not a directory</html>'));
+ assert.throws(()=>QFFolderIndex.directoryURL('C:\\'));
+ assert.equal(QFFolderIndex.directoryURL('C:\\Users\\Me\\Downloads'),'file:///C:/Users/Me/Downloads/');
+});

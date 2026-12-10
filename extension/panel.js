@@ -156,7 +156,7 @@
     function changePrefs(patch){
       const before=prefs;prefs=C.normalizePrefs({...prefs,...patch});paintSettings();
       if(before.sort!==prefs.sort||before.hideIncompatible!==prefs.hideIncompatible)render();
-      if(before.previews!==prefs.previews&&folder.status==='connected')void refreshFolder();
+      if(before.previews!==prefs.previews)render(true);
       const snapshot={...prefs};
       // Serialize preference writes; a rapid slider drag cannot overwrite newer values.
       saveQueue=saveQueue.catch(()=>{}).then(()=>api.storage.local.set({qfAppearance:snapshot})).catch(e=>{status.textContent='Could not save settings: '+e.message;});
@@ -178,6 +178,33 @@
     }
     function setBusy(value){busy=value;read.disabled=value;syncSelection();}
     syncSelection();
+    // Folder scans return metadata only. Decode previews on viewport entry, with
+    // at most two requests in flight and a bounded in-memory thumbnail cache.
+    const previewCache=new Map(),previewQueue=new Map();let previewActive=0;
+    function putPreview(node,data){
+      if(!node.isConnected||!data||!/^data:image\/jpeg;base64,/.test(data)||node.classList.contains('has-thumb'))return;
+      const img=el('img');img.alt='';img.loading='lazy';img.addEventListener('load',()=>node.classList.add('has-thumb'),{once:true});img.addEventListener('error',()=>img.remove(),{once:true});img.src=data;node.append(img);
+    }
+    function pumpPreviews(){
+      while(previewActive<2&&previewQueue.size){
+        const [id,node]=previewQueue.entries().next().value;previewQueue.delete(id);
+        if(!node.isConnected||!prefs.previews)continue;
+        if(previewCache.has(id)){putPreview(node,previewCache.get(id));continue;}
+        previewActive++;
+        send('folder-preview',{id}).then(data=>{
+          previewCache.set(id,data||null);while(previewCache.size>64)previewCache.delete(previewCache.keys().next().value);
+          putPreview(node,data);
+        }).catch(()=>{}).finally(()=>{previewActive--;pumpPreviews();});
+      }
+    }
+    const previewObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        if(!entry.isIntersecting)continue;
+        previewObserver.unobserve(entry.target);const id=entry.target.getAttribute('data-qf-preview');
+        if(id&&prefs.previews)previewQueue.set(id,entry.target);
+      }
+      pumpPreviews();
+    },{root:body,rootMargin:'0px'}):null;
     function tile(item,source){
       const compatible=!target||C.accept(item.name,item.type,target.accept);
       const b=button('',()=>choose(item,source),'tile');b.setAttribute('aria-label',item.name);
@@ -185,12 +212,14 @@
       const p=el('div','preview');
       const typeLabel=el('span','type-label');typeLabel.append(icon(item.type?.startsWith('image/')?'image':'file'),el('span','', (item.name.includes('.')?item.name.split('.').pop():'FILE').toUpperCase().slice(0,5)));p.append(typeLabel);
       if(item.thumb&&/^data:image\/(png|jpeg|webp);base64,/.test(item.thumb)){const img=el('img');img.alt='';img.loading='lazy';img.src=item.thumb;p.classList.add('has-thumb');p.append(img);}
+      if(source==='folder-file'&&prefs.previews&&item.type.startsWith('image/')&&item.size<=8*1024*1024&&previewObserver){p.setAttribute('data-qf-preview',item.id);previewObserver.observe(p);}
       b.append(p,el('span','filename',item.name),el('span','size',C.size(item.size)));return b;
     }
     function render(onlyFolder=false){
       const q=search.value.trim().toLowerCase();
       for(const [grid,items,source,heading] of [[clip,state.files,'cached',clipTitle],[folderGrid,folder.files,'folder-file',folderTitle],[down,state.downloads,'download',downTitle]]){
         if(onlyFolder===true&&source!=='folder-file')continue;
+        if(source==='folder-file'){previewObserver?.disconnect();previewQueue.clear();}
         grid.replaceChildren();const found=C.sortItems(items.filter(x=>(x.relative||x.name).toLowerCase().includes(q)&&(!prefs.hideIncompatible||!target||C.accept(x.name,x.type,target.accept))),prefs.sort);heading.replaceChildren(icon(source==='cached'?'clipboard':source==='folder-file'?'folder':'download'),document.createTextNode(source==='cached'?'Clipboard':source==='folder-file'?'Downloads folder':'Recent downloads'),el('span','count',String(found.length)));
         if(!found.length){if(source==='folder-file'&&folder.status!=='connected')continue;const empty=el('div','empty',q?'No matching files':source==='cached'?'No clipboard files yet. Copy an image, or paste it here with Ctrl+V.':source==='folder-file'?'No files in the connected folder':'No recent downloads');empty.style.gridColumn='1/-1';grid.append(empty);}
         else for(const item of found)grid.append(tile(item,source));
@@ -200,16 +229,16 @@
       const connected=folder.status==='connected';
       folderManage.disabled=false;
       folderRefresh.disabled=false;folderRefresh.textContent='Refresh';
-      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?(folder.mode==='snapshot'?'Reimport / manage':'Manage folder'):folder.status==='permission'?'Restore access':'Connect / import folder'));
-      folderNote.textContent=connected?folder.name+(folder.mode==='snapshot'?' · imported snapshot (reimport to update)':folder.limited?' · showing up to 250 recent files (scan limit applies)':' · live folder files'):
-        folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live access unavailable. Import folder instead.':
+      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?'Manage folder':folder.status==='permission'?'Restore access':'Connect folder'));
+      folderNote.textContent=connected?folder.name+(folder.limited?' · showing up to 250 recent files (scan limit applies)':folder.mode==='path'?' · live files (top level)':' · live folder files'):
+        folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live folder access unavailable. Use Browse files.':
         folder.status==='permission'?'Folder access needs permission.':folder.status==='error'?folder.error:'Connect your computer’s Downloads folder.';
     }
     async function refreshFolder(){
       const id=++folderRequest;
       folderRefresh.disabled=true;
       let timer;
-      try{const next=await Promise.race([send('folder-list',{previews:prefs.previews}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Folder scan timed out. Retry or import a folder.')),10000);})]);if(id!==folderRequest)return;folder={...next,files:Array.isArray(next?.files)?next.files:[]};}
+      try{const next=await Promise.race([send('folder-list',{previews:prefs.previews}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Folder scan timed out. Retry or reconnect the folder.')),15000);})]);if(id!==folderRequest)return;folder={...next,files:Array.isArray(next?.files)?next.files:[]};}
       catch(e){if(id!==folderRequest)return;folder={status:'error',error:e.message,name:'',files:[],limited:false};}
       finally{clearTimeout(timer);}
       // If a previously selected folder file disappears or changes, require a new selection.

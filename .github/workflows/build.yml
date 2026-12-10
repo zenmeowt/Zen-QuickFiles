@@ -80,4 +80,4 @@ jobs:
             --target "$RELEASE_SHA" \
             --title "Zen QuickFiles $tag" \
             --prerelease \
-            --notes "Folder compatibility hotfix: standard directory-input snapshot import when live directory access is disabled, optional folder failure isolation and independent picker rendering. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+            --notes "No-copy folder access: remove bulk imports, read directory metadata, optional local-path mode, on-demand previews and selected-file reads. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."

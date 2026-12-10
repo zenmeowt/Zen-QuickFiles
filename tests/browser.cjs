@@ -12,7 +12,11 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
  const profile=await mkdtemp(path.join(tmpdir(),'zen-qf-'));
  let context;
  try{
-  const ext=path.resolve('dist/chromium');
+  const fsTest=require('node:fs/promises');
+  const ext=path.join(profile,'extension');await fsTest.cp(path.resolve('dist/chromium'),ext,{recursive:true});
+  // Test-only pre-grant, equivalent to explicitly authorized file URL access.
+  const manifestPath=path.join(ext,'manifest.json');const manifest=JSON.parse(await fsTest.readFile(manifestPath,'utf8'));
+  manifest.host_permissions=['file:///*'];manifest.optional_host_permissions=[];await fsTest.writeFile(manifestPath,JSON.stringify(manifest));
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+ext,'--load-extension='+ext]});
   const page=await context.newPage();page.setDefaultTimeout(8000);
   await page.goto('http://127.0.0.1:'+server.address().port);
@@ -290,28 +294,44 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal((await pickerNodes(folderItem)).length,0,'Disconnected folder still visible');
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: persisted folder handle, nested files, refresh, attachment bytes, disconnect');
-  // Real standard directory-input fallback, with the live API deliberately absent.
-  const snapshotDir=path.join(profile,'SnapshotDownloads');
-  await require('node:fs/promises').mkdir(path.join(snapshotDir,'Nested'),{recursive:true});
-  await require('node:fs/promises').writeFile(path.join(snapshotDir,'Nested','brave-file.txt'),'Imported through standard directory input.');
+  // Disabled native API must not produce any directory-upload prompt.
   const setup=await context.newPage();
   try{
     await setup.addInitScript(()=>{Object.defineProperty(window,'showDirectoryPicker',{value:undefined,configurable:true});});
     await setup.goto(origin+'/folder.html');
-    await setup.getByText('Live folder access is disabled or unavailable.',{exact:false}).waitFor();
+    await setup.getByText('Live folder picker unavailable in this browser.',{exact:false}).waitFor();
     assert.equal(await setup.locator('#connect').isVisible(),false);
-    assert.equal(await setup.locator('#snapshot').isEnabled(),true);
-    await setup.locator('#folder-input').setInputFiles(snapshotDir);
-    await setup.getByText('Imported 1 file(s).',{exact:false}).waitFor();
+    assert.equal(await setup.locator('input[type=file]').count(),0);
+    assert.equal(await setup.locator('#folder-path').isVisible(),true);
   }finally{await setup.close();}
   await page.bringToFront();
-  await page.locator('#direct').click();
-  const snapItem=n=>attr(n,'data-qf-key')?.startsWith('folder-file:')&&attr(n,'aria-label')==='brave-file.txt';
-  const snap=(await waitNodes(snapItem))[0];
-  await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:snap.nodeId});await clickNode(snap);
-  await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
-  assert.deepEqual(await page.locator('#direct').evaluate(async n=>({name:n.files[0].name,text:await n.files[0].text()})),{name:'brave-file.txt',text:'Imported through standard directory input.'});
-  await folderWorker.evaluate(async()=>QFFolder.disconnect());
+  // Actual Chromium local directory response with the test profile's unpacked
+  // file access permission enabled by the manifest fixture below.
+  const localDir=path.join(profile,'ExternalDownloads');
+  const fs=require('node:fs/promises');
+  await fs.mkdir(localDir,{recursive:true});
+  await fs.writeFile(path.join(localDir,'outside-history.txt'),'Direct local file, not imported.');
+  const big=await fs.open(path.join(localDir,'large.bin'),'w');await big.truncate(40*1024*1024);await big.close();
+  const localSetup=await context.newPage();
+  try{
+    await localSetup.goto(origin+'/folder.html');
+    await localSetup.evaluate(async dir=>QFFolder.connectPath(dir),localDir);
+    const state=await folderWorker.evaluate(async()=>{
+      const r=await QFFolder.get();
+      const list=await QFFolder.list(folderServices);
+      return {keys:Object.keys(r).sort(),files:list.files};
+    });
+    assert.deepEqual(state.keys,['id','kind','name','url']);
+    assert.ok(state.files.some(x=>x.name==='large.bin'&&x.size===40*1024*1024),'Large file metadata missing');
+    assert.ok(state.files.every(x=>!x.data&&!x.blob&&!x.thumb),'Listing included file bytes');
+    await page.bringToFront();await page.locator('#direct').click();
+    const item=(await waitNodes(n=>attr(n,'data-qf-key')?.startsWith('folder-file:')&&attr(n,'aria-label')==='outside-history.txt'))[0];
+    await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:item.nodeId});await clickNode(item);
+    await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
+    assert.deepEqual(await page.locator('#direct').evaluate(async n=>({name:n.files[0].name,text:await n.files[0].text()})),{name:'outside-history.txt',text:'Direct local file, not imported.'});
+    await folderWorker.evaluate(async()=>QFFolder.disconnect());
+  }finally{await localSetup.close();}
+  console.log('PASS: real local path listing, large file metadata, selected bytes, no imported copies or folder upload control');
   // Simulate optional folder backend failure; normal picker must still work.
   await folderWorker.evaluate(()=>{QFFolder.list=async()=>{throw Error('Simulated folder access failure');};});
   await page.locator('#direct').click();await waitNodes(cached,2);
@@ -319,7 +339,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.ok(folderError.length);
   await clickNode((await waitNodes(cached,2))[0]);await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1);
-  console.log('PASS: disabled native directory API, standard folder import, snapshot bytes, folder failure isolation');
+  console.log('PASS: disabled native directory API and folder failure isolation');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});
