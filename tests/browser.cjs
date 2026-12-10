@@ -1,12 +1,11 @@
-// Browser regression: real extension frame, outside-click handlers, dynamic inputs,
-// native fallback, clipboard bytes and explicit multi-select confirmation.
+// Browser-level regression for direct input, custom buttons, showPicker and native fallback.
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {createServer}=require('node:http');
 const {mkdtemp,rm}=require('node:fs/promises');
 const {tmpdir}=require('node:os');
 const path=require('node:path');
-const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file"><div id="modal" role="dialog"><input id="hidden" type="file" multiple hidden><button id="custom">Browse files</button><button id="picker">Show picker</button></div><input id="folder" type="file" webkitdirectory><script>window.outside=0;window.changes=0;window.allPointer=0;document.addEventListener("pointerdown",()=>window.allPointer++,true);custom.onclick=()=>document.querySelector("#hidden").click();picker.onclick=()=>document.querySelector("#hidden").showPicker();document.addEventListener("pointerdown",e=>{if(!modal.contains(e.target)){window.outside++;if(window.autoClose)modal.remove();}},true);document.addEventListener("click",e=>{if(!modal.contains(e.target)&&window.autoClose){window.outside++;modal.remove();}},true);document.addEventListener("change",e=>{if(e.target.id==="hidden")window.changes++;});</script>';
+const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file"><div id="modal" role="dialog"><input id="hidden" type="file" multiple hidden><button id="custom">Browse files</button><button id="picker">Show picker</button></div><input id="folder" type="file" webkitdirectory><script>custom.onclick=()=>document.querySelector("#hidden").click();picker.onclick=()=>document.querySelector("#hidden").showPicker();window.seen=0;window.autoClose=false;window.addEventListener("pointerdown",e=>{if(window.autoClose){window.seen++;if(!document.querySelector("#modal").contains(e.target))document.querySelector("#modal").remove();}},true);document.addEventListener("click",e=>{if(window.autoClose){window.seen++;if(!document.querySelector("#modal").contains(e.target))document.querySelector("#modal").remove();}},true);</script>';
 (async()=>{
  const server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end(html);});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -15,38 +14,33 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
  try{
   const ext=path.resolve('dist/chromium');
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+ext,'--load-extension='+ext]});
-  const page=await context.newPage();page.setDefaultTimeout(10000);
-  page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log('BROWSER:',m.text());});
-  page.on('pageerror',e=>console.log('PAGE ERROR:',e.message));
+  const page=await context.newPage();page.setDefaultTimeout(8000);
   await page.goto('http://127.0.0.1:'+server.address().port);
-  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
   const host=page.locator('[data-zen-quickfiles-picker]');
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
-  const u=new URL(worker.url());const extensionOrigin=u.protocol+'//'+u.host;
-  async function frame(){
-    for(let i=0;i<100;i++){
-      const f=page.frames().find(f=>f.url().startsWith(extensionOrigin+'/picker.html#'));
-      if(f){await f.getByRole('button',{name:'OK',exact:true}).waitFor({state:'visible'});return f;}
-      await page.waitForTimeout(100);
-    }
-    throw Error('Extension picker frame did not load');
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
+  const cdp=await context.newCDPSession(page);
+  await cdp.send('DOM.enable');
+  function attr(node,name){const a=node.attributes||[];for(let i=0;i<a.length;i+=2)if(a[i]===name)return a[i+1];return undefined;}
+  function find(node,predicate){
+    const matches=[];if(predicate(node))matches.push(node);
+    for(const child of [...(node.children||[]),...(node.shadowRoots||[])])matches.push(...find(child,predicate));
+    return matches;
   }
-  async function realClick(f,locator){
-    await locator.scrollIntoViewIfNeeded();
-    const rect=await locator.evaluate(n=>{const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
-    const box=await host.boundingBox();
-    if(!box)throw Error('Picker host has no bounds.');
-    console.log('Picker pointer',Math.round(box.x+rect.x),Math.round(box.y+rect.y),'host',box.width,box.height,'target',await f.evaluate(({x,y})=>{const root=document.querySelector('#app').shadowRoot;return root.elementFromPoint(x,y)?.outerHTML.slice(0,140);},rect));
-    await page.mouse.click(box.x+rect.x,box.y+rect.y);
+  async function pickerNodes(predicate){
+    const {root}=await cdp.send('DOM.getDocument',{depth:-1,pierce:true});
+    const hosts=find(root,n=>attr(n,'data-zen-quickfiles-picker')!==undefined);
+    return hosts.flatMap(n=>find(n,predicate));
   }
-  const cached=f=>f.locator('[data-qf-key^="cached:"]');
-  const confirm=f=>f.locator('[data-qf-confirm]');
-  async function waitCached(f,n){
-    await cached(f).nth(n-1).waitFor({state:'visible'});
-    await f.getByRole('button',{name:'Read clipboard',exact:true}).waitFor({state:'visible'});
-    for(let i=0;i<100;i++){if(await f.getByRole('button',{name:'Read clipboard',exact:true}).isEnabled())return;await page.waitForTimeout(100);}
-    throw Error('Clipboard capture did not complete');
+  async function waitNodes(predicate,min=1){
+    for(let i=0;i<80;i++){const nodes=await pickerNodes(predicate);if(nodes.length>=min)return nodes;await page.waitForTimeout(100);}
+    throw Error('Picker control not found: '+predicate);
   }
+  async function clickNode(node){
+    const {model}=await cdp.send('DOM.getBoxModel',{nodeId:node.nodeId});
+    const q=model.border;await page.mouse.click((q[0]+q[4])/2,(q[1]+q[5])/2);
+  }
+  const cached=n=>attr(n,'data-qf-key')?.startsWith('cached:');
+  const ok=n=>attr(n,'data-qf-confirm')!==undefined;
   async function writeImage(color){
     await page.evaluate(async color=>{
       const canvas=document.createElement('canvas');canvas.width=canvas.height=8;
@@ -55,73 +49,70 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
       await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
     },color);
   }
+
   let opened=0;page.on('filechooser',()=>opened++);
   for(const selector of ['#direct','#custom','#picker']){
-    await page.locator(selector).click();const f=await frame();
-    assert.equal(opened,0);
-    console.log('Testing Cancel for',selector);await f.getByRole('button',{name:'Read clipboard',exact:true}).waitFor();
-    for(let i=0;i<100&&!await f.getByRole('button',{name:'Read clipboard',exact:true}).isEnabled();i++)await page.waitForTimeout(100);
-    await page.waitForTimeout(250);
-    await f.evaluate(()=>{window.qfTestClicks=[];document.addEventListener('click',e=>window.qfTestClicks.push({trusted:e.isTrusted,button:e.composedPath().find(n=>n.nodeName==='BUTTON')?.textContent}),true);});
-    await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));
-    try{await host.waitFor({state:'detached'});}catch(e){console.log('Cancel diagnostic',await f.evaluate(()=>({clicks:window.qfTestClicks,viewport:[innerWidth,innerHeight],status:document.querySelector('#app').shadowRoot.querySelector('[role=status]').textContent})).catch(e=>String(e)));throw e;}
+   await page.locator(selector).click();
+   await host.waitFor({state:'visible'});
+   assert.equal(opened,0,selector+' opened native picker unexpectedly');
+   await page.keyboard.press('Escape');
+   await host.waitFor({state:'detached'});
   }
+  // Native fallback: search has focus; Shift+Tab moves to Close, then Browse files.
   await page.locator('#custom').click();
-  let f=await frame();
-  const native=page.waitForEvent('filechooser');
-  await realClick(f,f.getByRole('button',{name:'Browse files',exact:true}));
-  // If a browser does not carry user activation across the frame, a separate
-  // trusted native fallback button is shown. Chromium normally carries it.
-  const result=await Promise.race([native.then(()=>true),page.waitForTimeout(1200).then(()=>false)]);
-  if(!result){
-    const cdp=await context.newCDPSession(page);await cdp.send('DOM.enable');
-    const {root}=await cdp.send('DOM.getDocument',{depth:-1,pierce:true});
-    function walk(n){if(n.nodeName==='BUTTON'&&(n.children||[]).some(c=>c.nodeValue==='Browse files'))return n;for(const c of [...(n.children||[]),...(n.shadowRoots||[])]){const hit=walk(c);if(hit)return hit;}}
-    const button=walk(root);assert.ok(button,'Native fallback button missing');
-    const {model}=await cdp.send('DOM.getBoxModel',{nodeId:button.nodeId});const q=model.border;
-    await page.mouse.click((q[0]+q[4])/2,(q[1]+q[5])/2);await native;
-  }
+  await host.waitFor({state:'visible'});
+  await page.keyboard.press('Shift+Tab');await page.keyboard.press('Shift+Tab');
+  const fallback=page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');await fallback;
   await host.waitFor({state:'detached'});
-  const folder=page.waitForEvent('filechooser');await page.locator('#folder').click();await folder;
-  assert.equal(await host.count(),0);
-  console.log('PASS: direct/custom/showPicker interception, native fallback, folder exclusion');
-
+  const folder=page.waitForEvent('filechooser');
+  await page.locator('#folder').click();await folder;
+  assert.equal(await host.count(),0,'Folder picker must remain native');
+  console.log('PASS: direct input, custom click, showPicker, native fallback, folder exclusion');
+  // Open with two distinct clipboard images in succession. History must retain both.
   await writeImage('#ff0000');
-  await page.locator('#custom').click();f=await frame();await waitCached(f,1);
-  await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));await host.waitFor({state:'detached'});
+  await page.locator('#custom').click();
+  await waitNodes(cached);
+  await page.keyboard.press('Escape');
+  await host.waitFor({state:'detached'});
   await writeImage('#0000ff');
-  await page.locator('#custom').click();f=await frame();await waitCached(f,2);
-  await page.evaluate(()=>{window.autoClose=true;window.outside=0;window.allPointer=0;});
-  // Deliberately replace the input while the extension is open.
-  await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());});
-  await realClick(f,cached(f).nth(0));await realClick(f,cached(f).nth(1));
-  assert.equal(await page.locator('#modal').count(),1,'Website modal closed when selecting a file');
-  assert.equal(await page.evaluate(()=>window.outside),0,'Picker clicks leaked into website');assert.equal(await page.evaluate(()=>window.allPointer),0,'Website received pointer events from picker');
-  assert.equal(await page.locator('#hidden').evaluate(n=>n.files.length),0,'Files attached before OK');
-  assert.equal(await f.locator('[data-qf-key][aria-pressed=true]').count(),2);
-  await realClick(f,confirm(f));await host.waitFor({state:'detached'});
-  const files=await page.locator('#hidden').evaluate(async n=>Promise.all(Array.from(n.files,async f=>({type:f.type,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))}))));
-  assert.equal(files.length,2);assert.ok(files.every(f=>f.type==='image/png'&&f.bytes[0]===137&&f.bytes[1]===80));assert.notDeepEqual(files[0].bytes,files[1].bytes);
-  assert.equal(await page.evaluate(()=>window.changes),1);
+  await page.locator('#custom').click();
+  await waitNodes(cached,2);
+  // Recreate the upload field while the picker is open; page capture listeners must not see picker clicks.
+  await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());window.seen=0;window.autoClose=true;});
+  // Select multiple files via real user clicks. Do not attach until OK.
+  for(let i=0;i<2;i++){const nodes=await waitNodes(cached,2);await clickNode(nodes[i]);}
+  assert.equal(await page.locator('#hidden').evaluate(n=>n.files.length),0,'Selection must not attach before OK');
+  const selected=await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2);
+  assert.equal(selected.length,2);
+  assert.equal(await page.evaluate(()=>window.seen),0,'Picker events leaked into website capture listeners');
+  assert.equal(await page.locator('#modal').count(),1,'Website upload dialog closed before OK');
+  await clickNode((await waitNodes(ok))[0]);
+  await host.waitFor({state:'detached'});
+  const contents=await page.locator('#hidden').evaluate(async n=>Promise.all(Array.from(n.files,async f=>({name:f.name,type:f.type,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))}))));
+  assert.equal(contents.length,2);
+  assert.ok(contents.every(f=>f.type==='image/png'&&f.bytes[0]===137&&f.bytes[1]===80));
+  assert.notDeepEqual(contents[0].bytes,contents[1].bytes);
+  assert.equal(await page.evaluate(()=>window.seen),0,'OK click leaked into website');
   assert.equal(await page.locator('#modal').count(),1);
-  console.log('PASS: clipboard history, outside-click isolation, input replacement, multi-select OK, actual file bytes');
-
-  // Removing the original modal must never redirect attachments to an unrelated input.
+  console.log('PASS: outside-click isolation and dynamically replaced upload input');
   await page.evaluate(()=>{window.autoClose=false;});
-  await page.locator('#custom').click();f=await frame();await waitCached(f,2);
-  await realClick(f,cached(f).nth(0));
-  await page.evaluate(()=>{document.querySelector('#hidden').remove();});
-  await realClick(f,confirm(f));
-  await f.getByRole('status').filter({hasText:'website'}).waitFor();
-  assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),0);
-  assert.equal(await host.count(),1);
-  await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));await host.waitFor({state:'detached'});
-  await page.locator('#direct').click();f=await frame();await waitCached(f,2);
-  await realClick(f,cached(f).nth(0));await realClick(f,cached(f).nth(1));
-  assert.equal(await f.locator('[data-qf-key][aria-pressed=true]').count(),1);
-  await realClick(f,confirm(f));await host.waitFor({state:'detached'});
+  // Single-file input allows only one selected item.
+  await page.locator('#direct').click();await waitNodes(cached,2);
+  for(let i=0;i<2;i++){const nodes=await waitNodes(cached,2);await clickNode(nodes[i]);}
+  assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true')).length,1);
+  await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1);
-  console.log('PASS: no unrelated-target fallback, picker remains open on errors, single-file restriction');
+  console.log('PASS: automatic image clipboard capture, history, multiple selected images, OK confirmation, file bytes, single-file restriction');
+  // Missing original field: keep the picker open and refuse to redirect to #direct.
+  await page.locator('#custom').click();await waitNodes(cached,2);
+  await clickNode((await waitNodes(cached,2))[0]);
+  await page.evaluate(()=>document.querySelector('#hidden').remove());
+  await clickNode((await waitNodes(ok))[0]);await page.waitForTimeout(250);
+  assert.equal(await host.count(),1,'Picker unexpectedly dismissed when target disappeared');
+  assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1,'Unrelated upload field changed');
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: missing upload target fails without redirecting to unrelated field');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});

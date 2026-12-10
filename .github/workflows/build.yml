@@ -80,4 +80,4 @@ jobs:
             --target "$RELEASE_SHA" \
             --title "Zen QuickFiles $tag" \
             --prerelease \
-            --notes "Isolated upload picker prevents website outside-click handlers from closing dialogs, with safe dynamic input replacement handling and multi-select confirmation. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+            --notes "Picker interaction shielding, stable selection layout, and safe upload-input replacement recovery. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
