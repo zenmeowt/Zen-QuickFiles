@@ -80,4 +80,4 @@ jobs:
             --target "$RELEASE_SHA" \
             --title "Zen QuickFiles $tag" \
             --prerelease \
-            --notes "Saved picker customization: grid/list view, live grid tile-size slider, dark/light/system theme, sorting, thumbnail and size visibility, incompatible-file filtering, and clipboard preferences. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+            --notes "Refined picker UI: bundled SVG icons, consistent spacing and control dimensions, responsive layout, accessible focus styling and preserved upload behavior. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."

@@ -30,3 +30,6 @@ cargo build --release --target wasm32-unknown-unknown
 python3 build.py
 ```
 Output: dist/chromium/, dist/firefox/ and corresponding ZIP files. Rust/WASM classifies file signatures (not full file validation), while JavaScript handles DOM and browser APIs. Rust is not required on the end user's machine. GitHub Actions builds both packages on each push. CI checks logic, packaging and representative Chromium upload interactions. Brave/Roblox and Firefox still need manual smoke testing. PNG icons are generated reproducibly during packaging.
+
+## UI design
+The picker uses local inline SVG icons (no icon fonts or remote assets), a 4 px spacing scale, theme tokens, responsive grid and container queries. Reference: [Google Chrome Modern Web Guidance — icons](https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/ui-atoms/icons.md) and [responsive design](https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/css/responsive-design.md). Browser regression checks cover icon dimensions, alignment, responsive overflow and existing upload behavior.

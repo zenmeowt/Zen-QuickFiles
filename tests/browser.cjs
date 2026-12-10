@@ -50,6 +50,30 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     for(let i=0;i<80;i++){if(attr(await panelNode(),key)===String(value))return;await page.waitForTimeout(100);}
     throw Error('Appearance did not update: '+key+'='+value);
   }
+  async function geometry(node,fn){
+    const {object}=await cdp.send('DOM.resolveNode',{nodeId:node.nodeId});
+    try{
+      const r=await cdp.send('Runtime.callFunctionOn',{objectId:object.objectId,functionDeclaration:fn,returnByValue:true});
+      if(r.exceptionDetails)throw Error('Geometry evaluation failed');
+      return r.result.value;
+    }finally{await cdp.send('Runtime.releaseObject',{objectId:object.objectId});}
+  }
+  async function verifyLayout(){
+    const node=await panelNode();
+    const g=await geometry(node,String(function(){
+      const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};
+      const input=this.querySelector('input[type=search]'),svg=this.querySelector('[data-qf-icon=search]'),body=this.querySelector('.body'),top=this.querySelector('.top'),footer=this.querySelector('.footer');
+      return {panel:box(this),input:box(input),icon:box(svg),body:box(body),top:box(top),footer:box(footer),
+        pad:parseFloat(getComputedStyle(input).paddingLeft),overflow:this.scrollWidth-this.clientWidth,bodyOverflow:body.scrollWidth-body.clientWidth,
+        svgCount:this.querySelectorAll('svg[data-qf-icon]').length,viewBox:svg.getAttribute('viewBox')};
+    }));
+    assert.equal(g.viewBox,'0 0 24 24');assert.ok(g.svgCount>=4);
+    assert.equal(g.icon.w,18);assert.equal(g.icon.h,18);assert.equal(g.input.h,44);
+    assert.ok(Math.abs(g.icon.y+g.icon.h/2-g.input.y-g.input.h/2)<1,'Search icon not centered');
+    assert.ok(g.input.x+g.pad-g.icon.x-g.icon.w>=8,'Search icon overlaps input text');
+    assert.ok(g.overflow<=1&&g.bodyOverflow<=1,'Horizontal UI overflow '+JSON.stringify(g));
+    assert.ok(g.body.h>40&&g.top.y+g.top.h<=g.input.y&&g.body.y+g.body.h<=g.footer.y+1,'Picker sections overlap');
+  }
   const cached=n=>attr(n,'data-qf-key')?.startsWith('cached:');
   const ok=n=>attr(n,'data-qf-confirm')!==undefined;
   async function writeImage(color){
@@ -89,6 +113,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await writeImage('#0000ff');
   await page.locator('#custom').click();
   await waitNodes(cached,2);
+  await verifyLayout();
   // Recreate the upload field while the picker is open; page capture listeners must not see picker clicks.
   await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());window.seen=0;window.autoClose=true;});
   // Select multiple files via real user clicks. Do not attach until OK.
@@ -120,6 +145,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickControl('data-qf-option','layout:list');
   await waitAppearance('data-layout','list');
   await clickControl('data-qf-settings');
+  await verifyLayout();
   assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2)).length,2,'Settings lost file selection');
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
   for(let i=0;i<80;i++){
@@ -164,6 +190,13 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1,'Unrelated upload field changed');
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: missing upload target fails without redirecting to unrelated field');
+  // Responsive picker on a narrow browser viewport, including the settings header.
+  await page.setViewportSize({width:390,height:720});
+  await page.locator('#direct').click();await waitNodes(cached,2);await verifyLayout();
+  await clickControl('data-qf-settings');await verifyLayout();
+  await clickControl('data-qf-option','layout:list');await clickControl('data-qf-settings');await verifyLayout();
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: vector icon geometry, search spacing, no horizontal overflow, desktop and narrow viewport');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});
