@@ -53,7 +53,7 @@ for browser in ("chromium", "firefox"):
         manifest["permissions"] = base["permissions"] + ["offscreen"]
         manifest["minimum_chrome_version"] = "120"
     else:
-        manifest["background"] = {"scripts": ["core.js", "clipboard-reader.js", "background.js"]}
+        manifest["background"] = {"scripts": ["core.js", "clipboard-reader.js", "folder.js", "background.js"]}
         manifest["browser_specific_settings"] = {
             "gecko": {"id": "zen-quickfiles@zenmeowt", "strict_min_version": "128.0",
                       "data_collection_permissions": {"required": ["none"]}}

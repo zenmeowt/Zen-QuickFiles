@@ -241,6 +241,38 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     await popupCDP.send('Runtime.releaseObject',{objectId:object.objectId});
   }finally{await popupPage.close();}
   console.log('PASS: exact packaged PNG logo in picker and toolbar popup, no text badge');
+  // Use a real directory handle in the extension's own origin-private filesystem.
+  // This exercises the same stored-handle enumeration and read path without bypassing
+  // or automating the OS folder consent dialog.
+  await page.setViewportSize({width:1280,height:720});
+  const folderWorker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+  await folderWorker.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory(), dir=await root.getDirectoryHandle('Downloads',{create:true});
+    const sub=await dir.getDirectoryHandle('OtherApp',{create:true});
+    const handle=await sub.getFileHandle('external-file.txt',{create:true});
+    const writer=await handle.createWritable();await writer.write('Created outside browser download history.');await writer.close();
+    await QFFolder.connect(dir);
+  });
+  await page.locator('#direct').click();
+  const folderItem=n=>attr(n,'data-qf-key')?.startsWith('folder-file:')&&attr(n,'aria-label')==='external-file.txt';
+  await waitNodes(folderItem);
+  // New local files become visible after refresh, without browser download entries.
+  await folderWorker.evaluate(async()=>{
+    const record=await QFFolder.get(), handle=await record.handle.getFileHandle('new-local.txt',{create:true});
+    const writer=await handle.createWritable();await writer.write('New local file');await writer.close();
+  });
+  await clickControl('data-qf-folder-refresh');
+  const fresh=n=>attr(n,'data-qf-key')?.startsWith('folder-file:')&&attr(n,'aria-label')==='new-local.txt';
+  await waitNodes(fresh);
+  const item=(await waitNodes(folderItem))[0];
+  await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:item.nodeId});await clickNode(item);
+  await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
+  assert.deepEqual(await page.locator('#direct').evaluate(async n=>({name:n.files[0].name,text:await n.files[0].text()})),{name:'external-file.txt',text:'Created outside browser download history.'});
+  await folderWorker.evaluate(async()=>QFFolder.disconnect());
+  await page.locator('#direct').click();await waitNodes(cached,2);await page.waitForTimeout(200);
+  assert.equal((await pickerNodes(folderItem)).length,0,'Disconnected folder still visible');
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: persisted folder handle, nested files, refresh, attachment bytes, disconnect');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});

@@ -80,4 +80,4 @@ jobs:
             --target "$RELEASE_SHA" \
             --title "Zen QuickFiles $tag" \
             --prerelease \
-            --notes "Unified extension branding: the exact packaged PNG logo in the picker and toolbar popup, with a vector fallback and no text badge. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+            --notes "Read-only local Downloads folder connection, nested file discovery, refresh, previews and batch attachment independent of browser download history. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
