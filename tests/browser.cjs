@@ -239,6 +239,23 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
       await popupPage.waitForTimeout(100);
     }
     await popupCDP.send('Runtime.releaseObject',{objectId:object.objectId});
+    const {root:popupRoot}=await popupCDP.send('DOM.getDocument',{depth:-1,pierce:true});
+    const input=find(popupRoot,n=>attr(n,'aria-label')==='Search files')[0];
+    assert.ok(input,'Toolbar search missing');
+    const {object:searchObject}=await popupCDP.send('DOM.resolveNode',{nodeId:input.nodeId});
+    async function popupTileCount(){
+      const r=await popupCDP.send('Runtime.callFunctionOn',{objectId:searchObject.objectId,functionDeclaration:'function(){return this.getRootNode().querySelectorAll(".tile").length;}',returnByValue:true});
+      return r.result.value;
+    }
+    for(let i=0;i<80&&!(await popupTileCount());i++)await popupPage.waitForTimeout(100);
+    assert.ok(await popupTileCount()>0,'No toolbar files available for search test');
+    await popupCDP.send('DOM.focus',{nodeId:input.nodeId});
+    await popupPage.keyboard.type('no-such-file-qf-12345');
+    assert.equal(await popupTileCount(),0,'Toolbar search did not filter all sections');
+    await popupPage.keyboard.press('Control+A');await popupPage.keyboard.press('Backspace');
+    assert.ok(await popupTileCount()>0,'Clearing search did not restore files');
+    await popupCDP.send('Runtime.releaseObject',{objectId:searchObject.objectId});
+    console.log('PASS: toolbar search filters and restores all file sections');
   }finally{await popupPage.close();}
   console.log('PASS: exact packaged PNG logo in picker and toolbar popup, no text badge');
   // Use a real directory handle in the extension's own origin-private filesystem.

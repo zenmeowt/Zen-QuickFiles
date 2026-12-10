@@ -84,7 +84,7 @@
     const folderTitle=el('h2','','Downloads folder'),folderGrid=el('div','grid'),folderTools=el('div','folder-tools'),folderNote=el('span','folder-note','Checking folder connection…');
     const folderManage=button('Connect folder',async()=>{try{await send('folder-config');status.textContent='Choose your folder in the new tab, then return and refresh.';}catch(e){status.textContent=e.message;}},'small');
     folderManage.setAttribute('data-qf-folder-manage','');folderManage.prepend(icon('folder'));
-    const folderRefresh=button('Refresh',()=>{if(folder.mode==='snapshot'){send('folder-config').catch(e=>status.textContent=e.message);return;}refreshFolder();},'small');folderRefresh.setAttribute('data-qf-folder-refresh','');
+    const folderRefresh=button('Refresh',()=>refreshFolder(),'small');folderRefresh.setAttribute('data-qf-folder-refresh','');
     folderTools.append(folderNote,folderManage,folderRefresh);
     const body=el('div','body');body.append(clipTitle,clip,folderTitle,folderTools,folderGrid,downTitle,down);panel.append(body);
     const status=el('div','status');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -190,7 +190,7 @@
     function render(onlyFolder=false){
       const q=search.value.trim().toLowerCase();
       for(const [grid,items,source,heading] of [[clip,state.files,'cached',clipTitle],[folderGrid,folder.files,'folder-file',folderTitle],[down,state.downloads,'download',downTitle]]){
-        if(onlyFolder&&source!=='folder-file')continue;
+        if(onlyFolder===true&&source!=='folder-file')continue;
         grid.replaceChildren();const found=C.sortItems(items.filter(x=>(x.relative||x.name).toLowerCase().includes(q)&&(!prefs.hideIncompatible||!target||C.accept(x.name,x.type,target.accept))),prefs.sort);heading.replaceChildren(icon(source==='cached'?'clipboard':source==='folder-file'?'folder':'download'),document.createTextNode(source==='cached'?'Clipboard':source==='folder-file'?'Downloads folder':'Recent downloads'),el('span','count',String(found.length)));
         if(!found.length){if(source==='folder-file'&&folder.status!=='connected')continue;const empty=el('div','empty',q?'No matching files':source==='cached'?'No clipboard files yet. Copy an image, or paste it here with Ctrl+V.':source==='folder-file'?'No files in the connected folder':'No recent downloads');empty.style.gridColumn='1/-1';grid.append(empty);}
         else for(const item of found)grid.append(tile(item,source));
@@ -199,8 +199,8 @@
     function paintFolder(){
       const connected=folder.status==='connected';
       folderManage.disabled=false;
-      folderRefresh.disabled=false;folderRefresh.textContent=folder.mode==='snapshot'?'Reimport':'Refresh';
-      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?'Manage folder':folder.status==='permission'?'Restore access':'Connect / import folder'));
+      folderRefresh.disabled=false;folderRefresh.textContent='Refresh';
+      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?(folder.mode==='snapshot'?'Reimport / manage':'Manage folder'):folder.status==='permission'?'Restore access':'Connect / import folder'));
       folderNote.textContent=connected?folder.name+(folder.mode==='snapshot'?' · imported snapshot (reimport to update)':folder.limited?' · showing up to 250 recent files (scan limit applies)':' · live folder files'):
         folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live access unavailable. Import folder instead.':
         folder.status==='permission'?'Folder access needs permission.':folder.status==='error'?folder.error:'Connect your computer’s Downloads folder.';
@@ -259,7 +259,7 @@
     shell.addEventListener('paste',trusted(paste));
     async function updateAuto(){const wanted=auto.checked;try{await send('auto',{value:wanted});state.auto=wanted;}catch(e){auto.checked=state.auto;status.textContent=e.message;}finally{paintSettings();}}
     auto.addEventListener('change',trusted(updateAuto));
-    search.addEventListener('input',render);
+    search.addEventListener('input',()=>render());
     async function resolveFile(item,source){
       const value=source==='cached'&&liveFiles.has(item.id)?liveFiles.get(item.id):await send(source,{id:item.id});
       if(!value||typeof value.data!=='string')throw Error('File contents are unavailable.');
