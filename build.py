@@ -1,5 +1,7 @@
 """Generate browser-specific, dependency-free extension bundles."""
 import json
+import tomllib
+from icons import generate_icons
 import shutil
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -11,15 +13,21 @@ assert WASM.read_bytes()[:4] == b"\0asm", "Compile Rust WASM first"
 base = {
     "manifest_version": 3,
     "name": "Zen QuickFiles",
-    "version": "0.1.0",
+    "version": tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"],
     "description": "Clipboard-first recent file picker. Local only.",
     "permissions": ["downloads", "clipboardRead", "storage"],
     "optional_host_permissions": ["file:///*"],
-    "action": {"default_popup": "popup.html", "default_title": "Zen QuickFiles"},
+    "icons": {str(n): f"icons/icon-{n}.png" for n in (16, 32, 48, 128)},
+    "action": {"default_popup": "popup.html", "default_title": "Zen QuickFiles",
+               "default_icon": {str(n): f"icons/icon-{n}.png" for n in (16, 32, 48, 128)}},
     "content_scripts": [{
         "matches": ["http://*/*", "https://*/*"],
         "js": ["core.js", "panel.js", "content.js"],
-        "run_at": "document_start"
+        "run_at": "document_start", "all_frames": True
+    }, {
+        "matches": ["http://*/*", "https://*/*"],
+        "js": ["page-hook.js"], "run_at": "document_start",
+        "world": "MAIN", "all_frames": True
     }],
     "content_security_policy": {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"},
     "incognito": "not_allowed"
@@ -31,6 +39,7 @@ for browser in ("chromium", "firefox"):
         shutil.rmtree(output)
     shutil.copytree(ROOT / "extension", output)
     shutil.copyfile(WASM, output / "core.wasm")
+    generate_icons(output / "icons")
     manifest = dict(base)
     if browser == "chromium":
         manifest["background"] = {"service_worker": "background.js"}
@@ -51,4 +60,6 @@ for browser in ("chromium", "firefox"):
         assert z.testzip() is None
         assert "manifest.json" in z.namelist() and "core.wasm" in z.namelist()
         assert len(z.namelist()) == len(set(z.namelist()))
+        for n in (16, 32, 48, 128):
+            assert z.read(f"icons/icon-{n}.png")[:8] == b"\x89PNG\r\n\x1a\n"
     print(archive.name, archive.stat().st_size, "bytes")
