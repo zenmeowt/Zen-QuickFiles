@@ -31,6 +31,14 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     }
     throw Error('Extension picker frame did not load');
   }
+  async function realClick(f,locator){
+    await locator.scrollIntoViewIfNeeded();
+    const rect=await locator.evaluate(n=>{const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+    const box=await host.boundingBox();
+    if(!box)throw Error('Picker host has no bounds.');
+    console.log('Picker pointer',Math.round(box.x+rect.x),Math.round(box.y+rect.y),'host',box.width,box.height);
+    await page.mouse.click(box.x+rect.x,box.y+rect.y);
+  }
   const cached=f=>f.locator('[data-qf-key^="cached:"]');
   const confirm=f=>f.locator('[data-qf-confirm]');
   async function waitCached(f,n){
@@ -51,15 +59,15 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   for(const selector of ['#direct','#custom','#picker']){
     await page.locator(selector).click();const f=await frame();
     assert.equal(opened,0);
-    console.log('Testing Cancel for',selector);
+    console.log('Testing Cancel for',selector);await page.waitForTimeout(500);
     await f.evaluate(()=>{window.qfTestClicks=[];document.addEventListener('click',e=>window.qfTestClicks.push({trusted:e.isTrusted,button:e.composedPath().find(n=>n.nodeName==='BUTTON')?.textContent}),true);});
-    await f.getByRole('button',{name:'Cancel',exact:true}).click();
-    try{await host.waitFor({state:'detached'});}catch(e){console.log('Cancel diagnostic',await f.evaluate(()=>({clicks:window.qfTestClicks,status:document.querySelector('#app').shadowRoot.querySelector('[role=status]').textContent})).catch(e=>String(e)));throw e;}
+    await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));
+    try{await host.waitFor({state:'detached'});}catch(e){console.log('Cancel diagnostic',await f.evaluate(()=>({clicks:window.qfTestClicks,viewport:[innerWidth,innerHeight],status:document.querySelector('#app').shadowRoot.querySelector('[role=status]').textContent})).catch(e=>String(e)));throw e;}
   }
   await page.locator('#custom').click();
   let f=await frame();
   const native=page.waitForEvent('filechooser');
-  await f.getByRole('button',{name:'Browse files',exact:true}).click();
+  await realClick(f,f.getByRole('button',{name:'Browse files',exact:true}));
   // If a browser does not carry user activation across the frame, a separate
   // trusted native fallback button is shown. Chromium normally carries it.
   const result=await Promise.race([native.then(()=>true),page.waitForTimeout(1200).then(()=>false)]);
@@ -78,18 +86,18 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
 
   await writeImage('#ff0000');
   await page.locator('#custom').click();f=await frame();await waitCached(f,1);
-  await f.getByRole('button',{name:'Cancel',exact:true}).click();await host.waitFor({state:'detached'});
+  await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));await host.waitFor({state:'detached'});
   await writeImage('#0000ff');
   await page.locator('#custom').click();f=await frame();await waitCached(f,2);
   await page.evaluate(()=>{window.autoClose=true;window.outside=0;window.allPointer=0;});
   // Deliberately replace the input while the extension is open.
   await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());});
-  await cached(f).nth(0).click();await cached(f).nth(1).click();
+  await realClick(f,cached(f).nth(0));await realClick(f,cached(f).nth(1));
   assert.equal(await page.locator('#modal').count(),1,'Website modal closed when selecting a file');
   assert.equal(await page.evaluate(()=>window.outside),0,'Picker clicks leaked into website');assert.equal(await page.evaluate(()=>window.allPointer),0,'Website received pointer events from picker');
   assert.equal(await page.locator('#hidden').evaluate(n=>n.files.length),0,'Files attached before OK');
   assert.equal(await f.locator('[data-qf-key][aria-pressed=true]').count(),2);
-  await confirm(f).click();await host.waitFor({state:'detached'});
+  await realClick(f,confirm(f));await host.waitFor({state:'detached'});
   const files=await page.locator('#hidden').evaluate(async n=>Promise.all(Array.from(n.files,async f=>({type:f.type,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))}))));
   assert.equal(files.length,2);assert.ok(files.every(f=>f.type==='image/png'&&f.bytes[0]===137&&f.bytes[1]===80));assert.notDeepEqual(files[0].bytes,files[1].bytes);
   assert.equal(await page.evaluate(()=>window.changes),1);
@@ -99,17 +107,17 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   // Removing the original modal must never redirect attachments to an unrelated input.
   await page.evaluate(()=>{window.autoClose=false;});
   await page.locator('#custom').click();f=await frame();await waitCached(f,2);
-  await cached(f).nth(0).click();
+  await realClick(f,cached(f).nth(0));
   await page.evaluate(()=>{document.querySelector('#hidden').remove();});
-  await confirm(f).click();
+  await realClick(f,confirm(f));
   await f.getByRole('status').filter({hasText:'website'}).waitFor();
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),0);
   assert.equal(await host.count(),1);
-  await f.getByRole('button',{name:'Cancel',exact:true}).click();await host.waitFor({state:'detached'});
+  await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));await host.waitFor({state:'detached'});
   await page.locator('#direct').click();f=await frame();await waitCached(f,2);
-  await cached(f).nth(0).click();await cached(f).nth(1).click();
+  await realClick(f,cached(f).nth(0));await realClick(f,cached(f).nth(1));
   assert.equal(await f.locator('[data-qf-key][aria-pressed=true]').count(),1);
-  await confirm(f).click();await host.waitFor({state:'detached'});
+  await realClick(f,confirm(f));await host.waitFor({state:'detached'});
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1);
   console.log('PASS: no unrelated-target fallback, picker remains open on errors, single-file restriction');
  }finally{
