@@ -1,3 +1,29 @@
 # Zen QuickFiles
 
-Cross-browser, local-first upload picker inspired by Opera Easy Files. See the implementation and build instructions in the next commit.
+A standalone, local-first browser extension inspired by Opera Easy Files. Clipboard history is always shown before recent downloads. No native companion, server, analytics, or external runtime.
+
+## Install
+Open the repository's **Actions** tab, select a successful **Build extensions** run, and download the Chromium or Firefox artifact. Extract the artifact and, if it contains another ZIP, extract that ZIP too.
+
+- Chrome, Brave, Edge, Opera, Opera GX, Vivaldi and other compatible Chromium browsers: open the browser's extensions page (e.g. chrome://extensions or opera://extensions), enable Developer mode and choose **Load unpacked**, selecting the extracted Chromium folder.
+- Firefox: open about:debugging#/runtime/this-firefox, select **Load Temporary Add-on**, and select the extracted Firefox manifest.json. Temporary installs are removed on browser restart. Persistent Firefox installs require Mozilla signing.
+- Safari is not supported by this build.
+
+## Use
+Click an ordinary website upload field to open the picker. Clipboard appears first; recent completed downloads appear below. Click **Read clipboard** to capture the current image/file when the browser exposes it, or paste into the open panel (Ctrl+V). Enable **Read on open** only if you want clipboard reads when the picker opens. Text is never stored. Clipboard capture is not continuous and cannot recover copies made before installation.
+Choose a compatible cached item to attach it, or select a download. Chromium may require **Allow access to file URLs** on the extension details page and the **Enable download file access** button. Downloads metadata is available without local-file permission. Direct reads of local downloads are browser-dependent, particularly in Firefox; if denied, use **Browse files** to attach the original through the native picker. **Add to clipboard history** lets you explicitly cache local files for reuse on browsers that cannot read download paths. It does not change the OS clipboard. Only regular upload inputs are supported; custom uploaders, restricted pages, embedded frames and some sites may require the native picker. Opera's own Easy Files may also appear when using Browse files; disable Opera's native feature if you prefer only this extension.
+The toolbar popup lets you capture and manage cached items, save a cached file or show a download in its folder. It is not tied to a website upload field.
+
+## Privacy and limits
+All history stays in the extension's local IndexedDB. Clipboard and imported files are capped at 6 MiB each, 12 entries and 24 MiB combined; old entries are evicted. Direct download attachment is capped at 32 MiB; larger files work via Browse. File paths are not sent to website scripts. Only a user-selected file is assigned to an upload input. Clipboard reads occur only from an explicit click or an opt-in picker opening. Clear history deletes the extension's copies, not the source files. No background clipboard polling. Download access is optional and limited in implementation to browser download history; file URL permission itself is broad, so only grant it if desired.
+
+## Build
+Requires Rust stable, the wasm32-unknown-unknown target, Node 22+ and Python 3. No npm dependencies.
+```sh
+rustup target add wasm32-unknown-unknown
+cargo test
+node --test tests/core.test.cjs
+cargo build --release --target wasm32-unknown-unknown
+python3 build.py
+```
+Output: dist/chromium/, dist/firefox/ and corresponding ZIP files. Rust/WASM validates file signatures, while JavaScript handles DOM and browser APIs. Rust is not required on the end user's machine. GitHub Actions builds both packages on each push. The CI checks logic and packaging; real browser upload/clipboard behavior still needs manual smoke testing.

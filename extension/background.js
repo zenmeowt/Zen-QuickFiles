@@ -1,0 +1,93 @@
+'use strict';
+if (!globalThis.QFCore) importScripts('core.js');
+const api=globalThis.browser || chrome, C=QFCore;
+const MAX_CACHE=6*1024*1024, MAX_TOTAL=24*1024*1024, MAX_FILE=32*1024*1024;
+let dbPromise, wasmPromise, writes=Promise.resolve();
+function db() {
+  if (!dbPromise) dbPromise=new Promise((resolve,reject)=>{
+    const r=indexedDB.open('zen-quickfiles',1);
+    r.onupgradeneeded=()=>r.result.createObjectStore('files',{keyPath:'id'});
+    r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error);
+  }).catch(e=>{dbPromise=null;throw e;});
+  return dbPromise;
+}
+async function query(mode,fn) {
+  const d=await db();
+  return new Promise((resolve,reject)=>{
+    const t=d.transaction('files',mode); let result;
+    try { const r=fn(t.objectStore('files')); if(r) r.onsuccess=()=>{result=r.result;}; }
+    catch(e){t.abort();reject(e);return;}
+    t.oncomplete=()=>resolve(result); t.onerror=()=>reject(t.error); t.onabort=()=>reject(t.error||Error('Storage transaction aborted'));
+  });
+}
+const serial=fn=>{const p=writes.then(fn);writes=p.catch(()=>{});return p;};
+const meta=({data,...rest})=>rest;
+async function classify(b) {
+  try {
+    wasmPromise ||= fetch(api.runtime.getURL('core.wasm')).then(r=>{if(!r.ok)throw Error('WASM unavailable');return r.arrayBuffer();}).then(b=>WebAssembly.instantiate(b)).then(x=>x.instance.exports);
+    return (await wasmPromise).classify(...C.header(b));
+  } catch { return 0; }
+}
+async function cache(m) {
+  if(typeof m.data!=='string'||m.data.length>Math.ceil(MAX_CACHE/3)*4) throw Error('Cache limit: 6 MB per file.');
+  const b=C.bytes(m.data);
+  if(!b.length||b.length>MAX_CACHE) throw Error('Cache limit: 6 MB per file.');
+  const kind=await classify(b);
+  const type=String(m.type||'').slice(0,128);
+  const types=['','image/png','image/jpeg','image/gif','image/webp','application/pdf','application/zip'];
+  // Preserve the declared type for document formats such as DOCX that are ZIP containers.
+  const resolved=kind>=1&&kind<=4?types[kind]:type||C.mime(m.name);
+  const filename=C.name(m.name).slice(0,255);
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
+  const id=hash+':'+filename;
+  const thumb=kind>=1&&kind<=4&&typeof m.thumb==='string'&&m.thumb.length<65000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb)?m.thumb:null;
+  const entry={id,name:filename,type:resolved,size:b.length,time:Date.now(),thumb,data:m.data};
+  return serial(async()=>{
+    const all=(await query('readonly',s=>s.getAll())).filter(x=>x.id!==id).sort((a,b)=>b.time-a.time);
+    let sum=entry.size,count=1; const remove=[];
+    for(const x of all){if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}}
+    await query('readwrite',s=>{for(const k of remove)s.delete(k);s.put(entry);});
+    return meta(entry);
+  });
+}
+async function downloads() {
+  const items=await api.downloads.search({state:'complete',limit:35,orderBy:['-startTime']});
+  return Promise.all(items.filter(x=>x.exists!==false).map(async x=>{
+    let icon=null;
+    try {const v=await api.downloads.getFileIcon(x.id,{size:32});if(typeof v==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(v))icon=v;}catch{}
+    return {id:x.id,name:C.name(x.filename),type:x.mime||C.mime(x.filename),size:Math.max(0,x.fileSize||x.totalBytes||0),time:Date.parse(x.endTime||x.startTime)||0,thumb:icon};
+  }));
+}
+async function readDownload(id) {
+  if(!Number.isInteger(id))throw Error('Invalid download');
+  const [d]=await api.downloads.search({id});
+  if(!d||d.state!=='complete'||d.exists===false)throw Error('Download is no longer available.');
+  if(d.fileSize>MAX_FILE)throw Error('Large file — use Browse files.');
+  const allowed=await api.permissions.contains({origins:['file:///*']}).catch(()=>false);
+  if(!allowed)throw Error('Local file access is not enabled. Enable access or use Browse files.');
+  let r;
+  try{r=await fetch(C.fileURL(d.filename));}catch{throw Error('Browser denied local file access. Use Browse files or add the file to history.');}
+  if(!r.ok||!r.body)throw Error('Cannot read this download. Use Browse files.');
+  const reader=r.body.getReader(), chunks=[];let total=0;
+  try {while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>MAX_FILE){await reader.cancel();throw Error('Large file — use Browse files.');}chunks.push(value);}}
+  finally{reader.releaseLock();}
+  const b=new Uint8Array(total);let off=0;for(const c of chunks){b.set(c,off);off+=c.length;}
+  return {name:C.name(d.filename),type:d.mime||C.mime(d.filename),data:C.base64(b)};
+}
+async function handle(m) {
+  switch(m?.op){
+    case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time).map(meta),downloads:ds,auto:settings.auto===true};}
+    case 'cache': return cache(m);
+    case 'cached': {if(typeof m.id!=='string')throw Error('Invalid item');const x=await query('readonly',s=>s.get(m.id));if(!x)throw Error('File was removed from history.');return x;}
+    case 'clear': return serial(()=>query('readwrite',s=>s.clear()));
+    case 'auto': await api.storage.local.set({auto:m.value===true});return true;
+    case 'download': return readDownload(m.id);
+    case 'show': if(!Number.isInteger(m.id))throw Error('Invalid download');await api.downloads.show(m.id);return true;
+    default: throw Error('Unknown request');
+  }
+}
+api.runtime.onMessage.addListener((m,sender,reply)=>{
+  if(sender.id!==api.runtime.id)return false;
+  handle(m).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
+  return true;
+});
