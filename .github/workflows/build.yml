@@ -35,3 +35,44 @@ jobs:
           name: zen-quickfiles-firefox
           path: dist/zen-quickfiles-firefox.zip
           if-no-files-found: error
+
+  release:
+    name: Publish tested prerelease
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: zen-quickfiles-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zen-quickfiles-*
+          path: dist
+          merge-multiple: true
+      - name: Publish versioned packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          tag="v$version"
+          for browser in chromium firefox; do
+            python3 -m zipfile -t "dist/zen-quickfiles-$browser.zip"
+          done
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Increment the version for a new release."
+            exit 0
+          fi
+          gh release create "$tag" \
+            dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip \
+            --target "$RELEASE_SHA" \
+            --title "Zen QuickFiles $tag" \
+            --prerelease \
+            --notes "Initial browser extension preview. Clipboard-first picker, local-only storage and Rust/WASM. Automated build checks passed; browser smoke testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
