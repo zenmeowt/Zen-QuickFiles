@@ -36,7 +36,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     const rect=await locator.evaluate(n=>{const r=n.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
     const box=await host.boundingBox();
     if(!box)throw Error('Picker host has no bounds.');
-    console.log('Picker pointer',Math.round(box.x+rect.x),Math.round(box.y+rect.y),'host',box.width,box.height);
+    console.log('Picker pointer',Math.round(box.x+rect.x),Math.round(box.y+rect.y),'host',box.width,box.height,'target',await f.evaluate(({x,y})=>{const root=document.querySelector('#app').shadowRoot;return root.elementFromPoint(x,y)?.outerHTML.slice(0,140);},rect));
     await page.mouse.click(box.x+rect.x,box.y+rect.y);
   }
   const cached=f=>f.locator('[data-qf-key^="cached:"]');
@@ -59,7 +59,9 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   for(const selector of ['#direct','#custom','#picker']){
     await page.locator(selector).click();const f=await frame();
     assert.equal(opened,0);
-    console.log('Testing Cancel for',selector);await page.waitForTimeout(500);
+    console.log('Testing Cancel for',selector);await f.getByRole('button',{name:'Read clipboard',exact:true}).waitFor();
+    for(let i=0;i<100&&!await f.getByRole('button',{name:'Read clipboard',exact:true}).isEnabled();i++)await page.waitForTimeout(100);
+    await page.waitForTimeout(250);
     await f.evaluate(()=>{window.qfTestClicks=[];document.addEventListener('click',e=>window.qfTestClicks.push({trusted:e.isTrusted,button:e.composedPath().find(n=>n.nodeName==='BUTTON')?.textContent}),true);});
     await realClick(f,f.getByRole('button',{name:'Cancel',exact:true}));
     try{await host.waitFor({state:'detached'});}catch(e){console.log('Cancel diagnostic',await f.evaluate(()=>({clicks:window.qfTestClicks,viewport:[innerWidth,innerHeight],status:document.querySelector('#app').shadowRoot.querySelector('[role=status]').textContent})).catch(e=>String(e)));throw e;}

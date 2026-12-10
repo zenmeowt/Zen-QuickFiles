@@ -109,7 +109,7 @@
     const trigger=lastTrigger&&Date.now()-lastTrigger.time<1500?lastTrigger.element:null;
     const modal=modalOf(target)||modalOf(trigger);
     // Keep focus within the website's existing dialog when possible.
-    const mount=modal||document.body||document.documentElement;
+    const mount=modal?.matches('dialog[open]')?modal:(document.body||document.documentElement);
     const host=document.createElement('div');
     host.setAttribute('data-zen-quickfiles-picker','');
     host.style.cssText='all:initial!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;display:block!important;pointer-events:auto!important;';
