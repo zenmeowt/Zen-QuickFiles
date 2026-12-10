@@ -31,13 +31,39 @@
     return record;
   }
   const disconnect=()=>transaction('readwrite',s=>s.delete('active'));
+  // Standard directory input fallback: keep only explicitly authorized, bounded
+  // file snapshots. This is not a persistent grant to the original OS directory.
+  async function importSnapshot(inputFiles){
+    const entries=Array.from(inputFiles||[]);
+    if(!entries.length)throw Error('No files selected. The existing connection is unchanged.');
+    const name=entries[0].webkitRelativePath?.split('/')[0]||'Selected folder';
+    const candidates=entries.filter(file=>file.size<=MAX_FILE&&!/\.(crdownload|part|tmp)$/i.test(file.name))
+      .sort((a,b)=>b.lastModified-a.lastModified||a.name.localeCompare(b.name));
+    const id=crypto.randomUUID(), files=[];let total=0;
+    for(const file of candidates){
+      if(files.length>=MAX_RESULTS)break;
+      if(total+file.size>64*1024*1024)continue;
+      try{
+        // Copy the bytes now so the snapshot survives browser restarts and source moves.
+        const blob=new Blob([await file.arrayBuffer()],{type:file.type||C.mime(file.name)});
+        const relative=file.webkitRelativePath||file.name;
+        files.push({id:JSON.stringify([id,files.length]),name:file.name,type:blob.type,size:blob.size,time:file.lastModified,relative,blob});
+        total+=blob.size;
+      }catch{}
+    }
+    if(!files.length)throw Error('No files fit the snapshot limits. Use Browse files for large files.');
+    const record={id,kind:'snapshot',name,files,limited:files.length<entries.length};
+    await transaction('readwrite',s=>s.put(record,'active'));
+    return {count:files.length,limited:record.limited};
+  }
   async function info(){
-    if(typeof globalThis.FileSystemHandle?.prototype?.queryPermission!=='function')return {status:'unsupported',name:''};
     const record=await get();
     if(!record)return {status:'disconnected',name:''};
+    if(record.kind==='snapshot')return {status:'connected',name:record.name,mode:'snapshot'};
+    if(!record.handle||typeof record.handle.queryPermission!=='function')return {status:'permission',name:record.handle?.name||'Selected folder'};
     let granted=false;
     try{granted=await record.handle.queryPermission({mode:'read'})==='granted';}catch{}
-    return {status:granted?'connected':'permission',name:record.handle.name||'Selected folder'};
+    return {status:granted?'connected':'permission',name:record.handle.name||'Selected folder',mode:'live'};
   }
   async function thumbnail(file){
     if(!/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(file.type)||file.size>8*1024*1024||typeof OffscreenCanvas!=='function')return null;
@@ -54,7 +80,17 @@
     const status=await info();
     if(status.status!=='connected')return {...status,files:[],limited:false};
     const record=await get();
-    if(!record||await record.handle.queryPermission({mode:'read'})!=='granted')return {...status,status:'permission',files:[],limited:false};
+    if(record?.kind==='snapshot'){
+      const files=record.files.map(({blob,...item})=>({...item,thumb:null}));
+      if(previews){
+        const images=record.files.map((item,index)=>({item,index})).filter(({item})=>item.type.startsWith('image/')&&item.size<=8*1024*1024).slice(0,16);
+        for(let i=0;i<images.length;i+=4)await Promise.all(images.slice(i,i+4).map(async({item,index})=>{files[index].thumb=await thumbnail(item.blob);}));
+      }
+      const active=await get();
+      if(active?.id!==record.id)return {status:'disconnected',name:'',files:[],limited:false};
+      return {...status,files,limited:record.limited};
+    }
+    if(!record?.handle||await record.handle.queryPermission({mode:'read'})!=='granted')return {...status,status:'permission',files:[],limited:false};
     const files=[];let visited=0,limited=false;
     // Breadth-first traversal prioritizes the selected folder over nested folders.
     const queue=[{dir:record.handle,path:[],depth:0}];
@@ -95,6 +131,15 @@
   async function read(id){
     if(typeof id!=='string'||id.length>16384)throw Error('Invalid folder file.');
     let parsed;try{parsed=JSON.parse(id);}catch{throw Error('Invalid folder file.');}
+    if(Array.isArray(parsed)&&parsed.length===2){
+      const [connection,index]=parsed;
+      const record=await get();
+      const item=record?.kind==='snapshot'&&record.id===connection&&Number.isInteger(index)&&index>=0?record.files[index]:null;
+      if(!item||item.id!==id||item.size>MAX_FILE)throw Error('Folder snapshot changed. Import the folder again.');
+      const data=C.base64(new Uint8Array(await item.blob.arrayBuffer()));
+      if((await get())?.id!==connection)throw Error('Folder connection changed. Select the file again.');
+      return {name:item.name,type:item.type,data};
+    }
     if(!Array.isArray(parsed)||parsed.length!==4)throw Error('Invalid folder file.');
     const [connection,parts,modified,size]=parsed;
     if(!Array.isArray(parts)||!parts.length||parts.length>MAX_DEPTH+1||
@@ -114,5 +159,5 @@
     if(active?.id!==connection)throw Error('Folder connection changed. Select the file again.');
     return {name:file.name,type:file.type||C.mime(file.name),data};
   }
-  globalThis.QFFolder={get,connect,disconnect,info,list,read};
+  globalThis.QFFolder={get,connect,disconnect,info,list,read,importSnapshot};
 })();

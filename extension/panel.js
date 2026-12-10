@@ -84,7 +84,7 @@
     const folderTitle=el('h2','','Downloads folder'),folderGrid=el('div','grid'),folderTools=el('div','folder-tools'),folderNote=el('span','folder-note','Checking folder connection…');
     const folderManage=button('Connect folder',async()=>{try{await send('folder-config');status.textContent='Choose your folder in the new tab, then return and refresh.';}catch(e){status.textContent=e.message;}},'small');
     folderManage.setAttribute('data-qf-folder-manage','');folderManage.prepend(icon('folder'));
-    const folderRefresh=button('Refresh',()=>refreshFolder(),'small');folderRefresh.setAttribute('data-qf-folder-refresh','');
+    const folderRefresh=button('Refresh',()=>{if(folder.mode==='snapshot'){send('folder-config').catch(e=>status.textContent=e.message);return;}refreshFolder();},'small');folderRefresh.setAttribute('data-qf-folder-refresh','');
     folderTools.append(folderNote,folderManage,folderRefresh);
     const body=el('div','body');body.append(clipTitle,clip,folderTitle,folderTools,folderGrid,downTitle,down);panel.append(body);
     const status=el('div','status');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -187,9 +187,10 @@
       if(item.thumb&&/^data:image\/(png|jpeg|webp);base64,/.test(item.thumb)){const img=el('img');img.alt='';img.loading='lazy';img.src=item.thumb;p.classList.add('has-thumb');p.append(img);}
       b.append(p,el('span','filename',item.name),el('span','size',C.size(item.size)));return b;
     }
-    function render(){
+    function render(onlyFolder=false){
       const q=search.value.trim().toLowerCase();
       for(const [grid,items,source,heading] of [[clip,state.files,'cached',clipTitle],[folderGrid,folder.files,'folder-file',folderTitle],[down,state.downloads,'download',downTitle]]){
+        if(onlyFolder&&source!=='folder-file')continue;
         grid.replaceChildren();const found=C.sortItems(items.filter(x=>(x.relative||x.name).toLowerCase().includes(q)&&(!prefs.hideIncompatible||!target||C.accept(x.name,x.type,target.accept))),prefs.sort);heading.replaceChildren(icon(source==='cached'?'clipboard':source==='folder-file'?'folder':'download'),document.createTextNode(source==='cached'?'Clipboard':source==='folder-file'?'Downloads folder':'Recent downloads'),el('span','count',String(found.length)));
         if(!found.length){if(source==='folder-file'&&folder.status!=='connected')continue;const empty=el('div','empty',q?'No matching files':source==='cached'?'No clipboard files yet. Copy an image, or paste it here with Ctrl+V.':source==='folder-file'?'No files in the connected folder':'No recent downloads');empty.style.gridColumn='1/-1';grid.append(empty);}
         else for(const item of found)grid.append(tile(item,source));
@@ -197,24 +198,26 @@
     }
     function paintFolder(){
       const connected=folder.status==='connected';
-      folderManage.disabled=folder.status==='unsupported';
-      folderRefresh.disabled=folder.status==='loading'||folder.status==='unsupported';
-      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?'Manage folder':folder.status==='permission'?'Restore access':'Connect folder'));
-      folderNote.textContent=connected?folder.name+(folder.limited?' · showing up to 250 recent files (scan limit applies)':' · live folder files'):
-        folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live folder access unavailable in this browser. Use Browse files.':
+      folderManage.disabled=false;
+      folderRefresh.disabled=false;folderRefresh.textContent=folder.mode==='snapshot'?'Reimport':'Refresh';
+      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?'Manage folder':folder.status==='permission'?'Restore access':'Connect / import folder'));
+      folderNote.textContent=connected?folder.name+(folder.mode==='snapshot'?' · imported snapshot (reimport to update)':folder.limited?' · showing up to 250 recent files (scan limit applies)':' · live folder files'):
+        folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live access unavailable. Import folder instead.':
         folder.status==='permission'?'Folder access needs permission.':folder.status==='error'?folder.error:'Connect your computer’s Downloads folder.';
     }
     async function refreshFolder(){
       const id=++folderRequest;
       folderRefresh.disabled=true;
-      try{const next=await send('folder-list',{previews:prefs.previews});if(id!==folderRequest)return;folder=next;}
+      let timer;
+      try{const next=await Promise.race([send('folder-list',{previews:prefs.previews}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Folder scan timed out. Retry or import a folder.')),10000);})]);if(id!==folderRequest)return;folder={...next,files:Array.isArray(next?.files)?next.files:[]};}
       catch(e){if(id!==folderRequest)return;folder={status:'error',error:e.message,name:'',files:[],limited:false};}
+      finally{clearTimeout(timer);}
       // If a previously selected folder file disappears or changes, require a new selection.
       const ids=new Set(folder.files.map(x=>keyOf(x,'folder-file')));
       for(const [key,value] of selection)if(value.source==='folder-file'&&!ids.has(key))selection.delete(key);
-      paintFolder();render();syncSelection();
+      paintFolder();render(true);syncSelection();
     }
-    async function refresh(){const id=++refreshId;const next=await send('list');if(id!==refreshId)return;state=next;auto.checked=state.auto;paintSettings();render();syncSelection();void refreshFolder();}
+    async function refresh(){const id=++refreshId;const next=await send('list');if(id!==refreshId)return;state=next;auto.checked=state.auto;paintSettings();render();syncSelection();if(folderRequest===0)void refreshFolder();}
     async function thumb(blob) {
       if(!/^image\/(png|jpeg|gif|webp)$/.test(blob.type))return null;
       let img;

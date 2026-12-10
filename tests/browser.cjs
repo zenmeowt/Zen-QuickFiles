@@ -273,6 +273,36 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal((await pickerNodes(folderItem)).length,0,'Disconnected folder still visible');
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: persisted folder handle, nested files, refresh, attachment bytes, disconnect');
+  // Real standard directory-input fallback, with the live API deliberately absent.
+  const snapshotDir=path.join(profile,'SnapshotDownloads');
+  await require('node:fs/promises').mkdir(path.join(snapshotDir,'Nested'),{recursive:true});
+  await require('node:fs/promises').writeFile(path.join(snapshotDir,'Nested','brave-file.txt'),'Imported through standard directory input.');
+  const setup=await context.newPage();
+  try{
+    await setup.addInitScript(()=>{Object.defineProperty(window,'showDirectoryPicker',{value:undefined,configurable:true});});
+    await setup.goto(origin+'/folder.html');
+    await setup.getByText('Live folder access is disabled or unavailable.',{exact:false}).waitFor();
+    assert.equal(await setup.locator('#connect').isVisible(),false);
+    assert.equal(await setup.locator('#snapshot').isEnabled(),true);
+    await setup.locator('#folder-input').setInputFiles(snapshotDir);
+    await setup.getByText('Imported 1 file(s).',{exact:false}).waitFor();
+  }finally{await setup.close();}
+  await page.bringToFront();
+  await page.locator('#direct').click();
+  const snapItem=n=>attr(n,'data-qf-key')?.startsWith('folder-file:')&&attr(n,'aria-label')==='brave-file.txt';
+  const snap=(await waitNodes(snapItem))[0];
+  await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:snap.nodeId});await clickNode(snap);
+  await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
+  assert.deepEqual(await page.locator('#direct').evaluate(async n=>({name:n.files[0].name,text:await n.files[0].text()})),{name:'brave-file.txt',text:'Imported through standard directory input.'});
+  await folderWorker.evaluate(async()=>QFFolder.disconnect());
+  // Simulate optional folder backend failure; normal picker must still work.
+  await folderWorker.evaluate(()=>{QFFolder.list=async()=>{throw Error('Simulated folder access failure');};});
+  await page.locator('#direct').click();await waitNodes(cached,2);
+  const folderError=await waitNodes(n=>n.nodeValue==='Simulated folder access failure');
+  assert.ok(folderError.length);
+  await clickNode((await waitNodes(cached,2))[0]);await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
+  assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1);
+  console.log('PASS: disabled native directory API, standard folder import, snapshot bytes, folder failure isolation');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});

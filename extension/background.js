@@ -1,6 +1,7 @@
 'use strict';
 if (!globalThis.QFCore) importScripts('core.js');
-if (!globalThis.QFFolder) importScripts('folder.js');
+// Optional folder support must never prevent the core worker from starting.
+try{if(!globalThis.QFFolder&&typeof importScripts==='function')importScripts('folder.js');}catch(e){console.warn('QuickFiles folder support unavailable',e);}
 const api=globalThis.browser || chrome, C=QFCore;
 const MAX_CACHE=16*1024*1024, MAX_TOTAL=64*1024*1024, MAX_FILE=32*1024*1024;
 let dbPromise, wasmPromise, offscreenPromise, writes=Promise.resolve();
@@ -99,8 +100,8 @@ async function readDownload(id) {
 async function handle(m) {
   switch(m?.op){
     case 'clipboard': return clipboard();
-    case 'folder-list': return QFFolder.list({previews:m.previews!==false});
-    case 'folder-file': return QFFolder.read(m.id);
+    case 'folder-list': return globalThis.QFFolder?QFFolder.list({previews:m.previews!==false}):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
+    case 'folder-file': if(!globalThis.QFFolder)throw Error('Folder support unavailable.');return QFFolder.read(m.id);
     case 'folder-config': await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;
     case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time).map(meta),downloads:ds,auto:settings.auto!==false};}
     case 'cache': return cache(m);
