@@ -1,6 +1,11 @@
 (() => {
   'use strict';
   const api=globalThis.browser||chrome,$=id=>document.getElementById(id),choose=$('connect'),renew=$('renew'),remove=$('disconnect'),message=$('message'),pathButton=$('connect-path'),pathInput=$('folder-path');
+  if(api.extension?.inIncognitoContext===true){
+    $('connection').textContent='Manage folder connections in a regular browser window.';
+    choose.disabled=renew.disabled=remove.disabled=pathButton.disabled=pathInput.disabled=true;
+    return;
+  }
   let record=null,busy=false;
   const supported=typeof window.showDirectoryPicker==='function';
   const pathSupported=!!api.offscreen;

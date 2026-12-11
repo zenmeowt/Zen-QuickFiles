@@ -48,5 +48,24 @@
     };
     return [...items].sort(compare[mode]||recent);
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems};
+  // Per-picker memory only. Entries include bytes and are never sent to storage.
+  function privateHistory(){
+    const entries=new Map();
+    return {
+      add(entry){
+        if(!Number.isInteger(entry.size)||entry.size<=0||entry.size>16*1024*1024)throw Error('Cache limit: 16 MB per file.');
+        entries.delete(entry.id);entries.set(entry.id,entry);
+        let total=0,count=0;
+        for(const [id,item] of [...entries].reverse()){
+          if(count>=12||total+item.size>64*1024*1024)entries.delete(id);
+          else{total+=item.size;count++;}
+        }
+        return entry;
+      },
+      list:()=>[...entries.values()].reverse().map(({data,...meta})=>meta),
+      get:id=>entries.get(id),
+      clear:()=>entries.clear()
+    };
+  }
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory};
 })();

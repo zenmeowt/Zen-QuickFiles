@@ -59,3 +59,40 @@ test('directory listing is parsed as inert metadata',()=>{
  assert.throws(()=>QFFolderIndex.directoryURL('C:\\'));
  assert.equal(QFFolderIndex.directoryURL('C:\\Users\\Me\\Downloads'),'file:///C:/Users/Me/Downloads/');
 });
+
+test('private history is isolated, bounded and never exposes bytes in metadata',()=>{
+ const first=C.privateHistory(),second=C.privateHistory();
+ const file=(id,size)=>({id,size,name:id,data:'secret',time:1});
+ for(let i=0;i<5;i++)first.add(file(String(i),16*1024*1024));
+ assert.deepEqual(first.list().map(x=>x.id),['4','3','2','1']);
+ assert.equal(first.get('0'),undefined);
+ assert.equal(first.get('4').data,'secret');
+ assert.equal(first.list()[0].data,undefined);
+ assert.deepEqual(second.list(),[]);
+ first.clear();assert.deepEqual(first.list(),[]);
+ for(let i=0;i<13;i++)second.add(file(String(i),1));
+ assert.equal(second.list().length,12);
+ assert.throws(()=>second.add(file('oversize',16*1024*1024+1)));
+});
+test('private messages never access persistent history; download modes cannot cross',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+ let listener;const shown=[];
+ const records=[{id:1,incognito:false,state:'complete',filename:'normal.txt'},{id:2,incognito:true,state:'complete',filename:'private.txt'}];
+ const api={runtime:{id:'test',getURL:p=>'extension://test/'+p,onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}},
+  downloads:{search:async q=>q.id?records.filter(x=>x.id===q.id):records,getFileIcon:async()=>null,show:async id=>shown.push(id)},
+  storage:{local:{get(){throw Error('Unexpected storage read');},set(){throw Error('Unexpected storage write');}}},extension:{inIncognitoContext:false}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),{QFCore:C,chrome:api,indexedDB:{open(){throw Error('Unexpected database access');}},console});
+ const send=(op,fields={},sender={id:'test',tab:{incognito:true}})=>new Promise(resolve=>listener({op,...fields},sender,resolve));
+ const listed=await send('list');assert.equal(listed.ok,true);assert.equal(listed.value.files.length,0);
+ assert.equal(listed.value.downloads.map(x=>x.id).join(','),'2');
+ for(const op of ['cache','cached','clear','auto','folder-config'])assert.equal((await send(op)).ok,false);
+ assert.equal((await send('show',{id:1})).ok,false);
+ assert.equal((await send('download',{id:1})).ok,false);
+ assert.equal((await send('show',{id:2})).ok,true);
+ const normal={id:'test',tab:{incognito:false}};
+ assert.equal((await send('show',{id:2},normal)).ok,false);
+ assert.equal((await send('show',{id:1},normal)).ok,true);
+ const popup={id:'test',url:'extension://test/popup.html'};
+ assert.equal((await send('list',{privateMode:true},popup)).value.downloads[0].id,2);
+ assert.deepEqual(shown,[2,1]);
+});

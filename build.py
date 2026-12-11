@@ -31,7 +31,7 @@ base = {
         "world": "MAIN", "all_frames": True
     }],
     "content_security_policy": {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"},
-    "incognito": "not_allowed"
+    "incognito": "spanning"
 }
 DIST.mkdir(exist_ok=True)
 for browser in ("chromium", "firefox"):
@@ -49,6 +49,7 @@ for browser in ("chromium", "firefox"):
     panel.write_text(source.replace(marker, "data:image/png;base64," + logo_data), encoding="utf-8")
     manifest = dict(base)
     if browser == "chromium":
+        manifest["incognito"] = "split"
         manifest["background"] = {"service_worker": "background.js"}
         manifest["permissions"] = base["permissions"] + ["offscreen"]
         manifest["minimum_chrome_version"] = "120"
@@ -67,6 +68,7 @@ for browser in ("chromium", "firefox"):
     with ZipFile(archive) as z:
         assert z.testzip() is None
         assert "manifest.json" in z.namelist() and "core.wasm" in z.namelist()
+        assert json.loads(z.read("manifest.json"))["incognito"] == ("split" if browser == "chromium" else "spanning")
         assert len(z.namelist()) == len(set(z.namelist()))
         assert ("data:image/png;base64," + base64.b64encode(z.read("icons/icon-128.png")).decode("ascii")).encode("ascii") in z.read("panel.js"), "Header logo must match the packaged PNG"
         for n in (16, 32, 48, 128):

@@ -52,9 +52,9 @@ async function cache(m) {
     return meta(entry);
   });
 }
-async function downloads() {
-  const items=await api.downloads.search({state:'complete',limit:35,orderBy:['-startTime']});
-  return Promise.all(items.filter(x=>x.exists!==false).map(async x=>{
+async function downloads(privateMode=false) {
+  const items=await api.downloads.search({state:'complete',limit:200,orderBy:['-startTime']});
+  return Promise.all(items.filter(x=>x.exists!==false&&(x.incognito===true)===privateMode).slice(0,35).map(async x=>{
     let icon=null;
     try {const v=await api.downloads.getFileIcon(x.id,{size:32});if(typeof v==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(v))icon=v;}catch{}
     return {id:x.id,name:C.name(x.filename),type:x.mime||C.mime(x.filename),size:Math.max(0,x.fileSize||x.totalBytes||0),time:Date.parse(x.endTime||x.startTime)||0,thumb:icon};
@@ -75,10 +75,14 @@ async function clipboard(){
   if(typeof document!=='undefined'&&globalThis.QFClipboard)return QFClipboard.encode(await QFClipboard.readPrivileged());
   return offscreen('clipboard');
 }
-async function readDownload(id) {
+async function findDownload(id,privateMode=false) {
   if(!Number.isInteger(id))throw Error('Invalid download');
   const [d]=await api.downloads.search({id});
-  if(!d||d.state!=='complete')throw Error('Download record is no longer available. Use Browse files.');
+  if(!d||d.state!=='complete'||(d.incognito===true)!==privateMode)throw Error('Download record is no longer available. Use Browse files.');
+  return d;
+}
+async function readDownload(id,privateMode=false) {
+  const d=await findDownload(id,privateMode);
   if(d.fileSize>MAX_FILE)throw Error('Large file — use Browse files.');
   const allowed=await api.permissions.contains({origins:['file:///*']}).catch(()=>false);
   if(!allowed)throw Error('Local file access is not enabled. Enable access or use Browse files.');
@@ -106,8 +110,14 @@ const folderServices={
   localIndex:url=>authorizedLocal('folder-index',{url}),
   localRead:(url,maxBytes=MAX_FILE)=>authorizedLocal('read-local',{url,maxBytes})
 };
-api.runtime.onInstalled.addListener(()=>{globalThis.QFFolder?.cleanup().catch(()=>{});});
-async function handle(m) {
+api.runtime.onInstalled.addListener(()=>{if(!api.extension?.inIncognitoContext)globalThis.QFFolder?.cleanup().catch(()=>{});});
+async function handle(m,privateMode=false) {
+  // Private clipboard files and preferences live only inside the current picker.
+  // Never send private history operations to the persistent database.
+  if(privateMode){
+    if(m?.op==='list')return {files:[],downloads:await downloads(true).catch(()=>[]),auto:false};
+    if(['cache','cached','clear','auto','folder-config'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
+  }
   switch(m?.op){
     case 'clipboard': return clipboard();
     case 'folder-list': return globalThis.QFFolder?QFFolder.list(folderServices):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
@@ -119,13 +129,16 @@ async function handle(m) {
     case 'cached': {if(typeof m.id!=='string')throw Error('Invalid item');const x=await query('readonly',s=>s.get(m.id));if(!x)throw Error('File was removed from history.');return x;}
     case 'clear': return serial(()=>query('readwrite',s=>s.clear()));
     case 'auto': await api.storage.local.set({auto:m.value===true});return true;
-    case 'download': return readDownload(m.id);
-    case 'show': if(!Number.isInteger(m.id))throw Error('Invalid download');await api.downloads.show(m.id);return true;
+    case 'download': return readDownload(m.id,privateMode);
+    case 'show': await findDownload(m.id,privateMode);await api.downloads.show(m.id);return true;
     default: throw Error('Unknown request');
   }
 }
 api.runtime.onMessage.addListener((m,sender,reply)=>{
-  if(m?.destination==='qf-offscreen'||sender.id!==api.runtime.id||sender.tab?.incognito)return false;
-  handle(m).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
+  if(m?.destination==='qf-offscreen'||sender.id!==api.runtime.id)return false;
+  // Browser-provided tab context is authoritative; a toolbar popup has no sender.tab.
+  const privateMode=api.extension?.inIncognitoContext===true||sender.tab?.incognito===true||
+    (!sender.tab&&sender.url===api.runtime.getURL('popup.html')&&m?.privateMode===true);
+  handle(m,privateMode).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
   return true;
 });
