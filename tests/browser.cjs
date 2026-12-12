@@ -19,6 +19,21 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   manifest.host_permissions=['file:///*'];manifest.optional_host_permissions=[];await fsTest.writeFile(manifestPath,JSON.stringify(manifest));
   context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,args:['--disable-extensions-except='+ext,'--load-extension='+ext]});
   const page=await context.newPage();page.setDefaultTimeout(8000);
+  // Seed a real v1 database before the first picker opens.
+  const seedWorker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+  await seedWorker.evaluate(async()=>{
+    const d=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('zen-quickfiles',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('files',{keyPath:'id'});
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+    await new Promise((resolve,reject)=>{
+      const tx=d.transaction('files','readwrite');
+      tx.objectStore('files').put({id:'legacy-test',name:'legacy.txt',type:'text/plain',size:3,time:1,thumb:null,data:'YWJj'});
+      tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+    });
+    d.close();
+  });
   await page.goto('http://127.0.0.1:'+server.address().port);
   const host=page.locator('[data-zen-quickfiles-picker]');
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
@@ -125,6 +140,45 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await page.locator('#folder').click();await folder;
   assert.equal(await host.count(),0,'Folder picker must remain native');
   console.log('PASS: direct input, custom click, showPicker, native fallback, folder exclusion');
+  // Verify real v1 migration, metadata-only listing and byte integrity.
+  const migrationPage=await context.newPage();
+  try{
+    await migrationPage.goto(seedWorker.url().replace(/background\.js$/,'popup.html'));
+    const result=await migrationPage.evaluate(async()=>{
+      const list=await chrome.runtime.sendMessage({op:'list'});
+      const cached=await chrome.runtime.sendMessage({op:'cached',id:'legacy-test'});
+      const d=await new Promise((resolve,reject)=>{
+        const req=indexedDB.open('zen-quickfiles',2);
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+      });
+      const payload=await new Promise((resolve,reject)=>{
+        const req=d.transaction('payloads').objectStore('payloads').get('legacy-test');
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+      });
+      d.close();
+      return {list,cached,binary:payload.bytes instanceof Uint8Array,bytes:Array.from(payload.bytes)};
+    });
+    assert.ok(result.list.ok);
+    assert.equal(result.list.value.files.find(x=>x.id==='legacy-test').data,undefined);
+    assert.equal(result.cached.value.data,'YWJj');
+    assert.equal(result.binary,true);assert.deepEqual(result.bytes,[97,98,99]);
+    // Remove the synthetic legacy fixture before the existing upload tests.
+    await migrationPage.close();
+    await seedWorker.evaluate(async()=>{
+      const d=await new Promise((resolve,reject)=>{
+        const req=indexedDB.open('zen-quickfiles',2);
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+      });
+      await new Promise((resolve,reject)=>{
+        const tx=d.transaction(['files','payloads'],'readwrite');
+        tx.objectStore('files').delete('legacy-test');tx.objectStore('payloads').delete('legacy-test');
+        tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);
+      });
+      d.close();
+    });
+    console.log('PASS: legacy history migrates with exact binary bytes and metadata-only listings');
+  }finally{if(!migrationPage.isClosed())await migrationPage.close();}
+  await page.bringToFront();
   // Open with two distinct clipboard images in succession. History must retain both.
   await writeImage('#ff0000');
   await page.locator('#custom').click();

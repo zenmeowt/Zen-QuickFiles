@@ -80,4 +80,4 @@ jobs:
             --target "$RELEASE_SHA" \
             --title "Zen QuickFiles $tag" \
             --prerelease \
-            --notes "Private browsing support: opt-in Chromium and Firefox private windows, ephemeral clipboard history, mode-filtered downloads, and read-only existing folder access where available. Enable private access in browser extension settings. Manual private-window testing remains pending. Automated build and representative Chromium upload checks passed; live site testing and Firefox signing are pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+            --notes "See README.md for current features, privacy and compatibility limits. Automated build and representative Chromium regression checks passed. Manual private-window and live site testing and Firefox signing remain pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."

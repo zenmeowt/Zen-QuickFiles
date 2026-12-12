@@ -20,6 +20,10 @@ test('base64 and WASM header packing',()=>{
  assert.deepEqual(C.bytes(C.base64(bytes)),bytes);
  assert.deepEqual(C.header(bytes),[0x474e5089,0x0a1a0a0d,0,8]);
 });
+test('base64 round trip across chunk boundaries',()=>{
+ const data=Uint8Array.from({length:65539},(_,i)=>i%256);
+ assert.deepEqual(C.bytes(C.base64(data)),data);
+});
 test('WASM exports match header packing if compiled',async t=>{
  const fs=require('node:fs'),path=require('node:path');
  const p=path.join(__dirname,'../target/wasm32-unknown-unknown/release/quickfiles_core.wasm');

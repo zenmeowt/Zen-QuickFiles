@@ -95,10 +95,10 @@
     const footer=el('div','footer'), actions=el('div','actions');footer.append(status,actions);panel.append(footer);
     const file=el('input');file.type='file';file.multiple=true;file.hidden=true;panel.append(file);
     
-    actions.append(button('Add to history',()=>{if(!busy)file.click();},'small'),button('Clear history',async()=>{if(busy)return;try{if(privateMode)history.clear();else await request('clear');liveFiles.clear();for(const [key,item] of selection)if(item.source==='cached')selection.delete(key);await refresh();status.textContent='History cleared.';}catch(e){status.textContent=e.message;}},'small'));
+    actions.append(button('Add to history',()=>{if(!busy&&!autoCapturing)file.click();},'small'),button('Clear history',async()=>{if(busy||autoCapturing){status.textContent='Clipboard capture in progress. Try again shortly.';return;}try{if(privateMode)history.clear();else await request('clear');liveFiles.clear();for(const [key,item] of selection)if(item.source==='cached')selection.delete(key);await refresh();status.textContent='History cleared.';}catch(e){status.textContent=e.message;}},'small'));
     const access=button('Enable download file access',async()=>{try{const ok=await api.permissions.request({origins:['file:///*']});status.textContent=ok?'Permission granted. Chromium may also require Allow access to file URLs in extension settings.':'Permission not granted. Use Browse files.';}catch{status.textContent='This browser does not support local download reads. Use Browse files.';}},'small');
     footer.append(el('div','sub',privateMode?'Private clipboard history is cleared when this picker closes.':'Files stay local. Paste images here with Ctrl+V.'));if(!privateMode){if(popup)footer.append(access);else footer.append(el('div','sub','To enable local download reads, open the Zen QuickFiles toolbar popup.'));}
-    let state={files:[],downloads:[],auto:true},busy=false,refreshId=0;
+    let state={files:[],downloads:[],auto:true},busy=false,autoCapturing=false,refreshId=0;
     let folder={status:'loading',name:'',files:[],limited:false},folderRequest=0;
     let prefs=C.normalizePrefs(), saveQueue=Promise.resolve();
     const settingsBox=el('section','settings-box');
@@ -181,11 +181,12 @@
       confirm.textContent=selection.size?'OK ('+selection.size+')':'OK';confirm.disabled=busy||!selection.size;
       for(const tile of panel.querySelectorAll('[data-qf-key]'))tile.setAttribute('aria-pressed',String(selection.has(tile.getAttribute('data-qf-key'))));
     }
-    function setBusy(value){busy=value;read.disabled=value;syncSelection();}
+    function setBusy(value){busy=value;read.disabled=value||autoCapturing;syncSelection();}
     syncSelection();
     // Folder scans return metadata only. Decode previews on viewport entry, with
     // at most two requests in flight and a bounded in-memory thumbnail cache.
     const previewCache=new Map(),previewQueue=new Map();let previewActive=0;
+    const rendered=new Map();
     function putPreview(node,data){
       if(!node.isConnected||!data||!/^data:image\/jpeg;base64,/.test(data)||node.classList.contains('has-thumb'))return;
       const img=el('img');img.alt='';img.loading='lazy';img.addEventListener('load',()=>node.classList.add('has-thumb'),{once:true});img.addEventListener('error',()=>img.remove(),{once:true});img.src=data;node.append(img);
@@ -217,17 +218,46 @@
       const p=el('div','preview');
       const typeLabel=el('span','type-label');typeLabel.append(icon(item.type?.startsWith('image/')?'image':'file'),el('span','', (item.name.includes('.')?item.name.split('.').pop():'FILE').toUpperCase().slice(0,5)));p.append(typeLabel);
       if(item.thumb&&/^data:image\/(png|jpeg|webp);base64,/.test(item.thumb)){const img=el('img');img.alt='';img.loading='lazy';img.src=item.thumb;p.classList.add('has-thumb');p.append(img);}
-      if(source==='folder-file'&&prefs.previews&&item.type.startsWith('image/')&&item.size<=8*1024*1024&&previewObserver){p.setAttribute('data-qf-preview',item.id);previewObserver.observe(p);}
+      if(source==='folder-file'&&prefs.previews&&item.type.startsWith('image/')&&item.size<=8*1024*1024&&previewObserver)p.setAttribute('data-qf-preview',item.id);
       b.append(p,el('span','filename',item.name),el('span','size',C.size(item.size)));return b;
     }
     function render(onlyFolder=false){
       const q=search.value.trim().toLowerCase();
       for(const [grid,items,source,heading] of [[clip,state.files,'cached',clipTitle],[folderGrid,folder.files,'folder-file',folderTitle],[down,state.downloads,'download',downTitle]]){
         if(onlyFolder===true&&source!=='folder-file')continue;
-        if(source==='folder-file'){previewObserver?.disconnect();previewQueue.clear();}
-        grid.replaceChildren();const found=C.sortItems(items.filter(x=>(x.relative||x.name).toLowerCase().includes(q)&&(!prefs.hideIncompatible||!target||C.accept(x.name,x.type,target.accept))),prefs.sort);heading.replaceChildren(icon(source==='cached'?'clipboard':source==='folder-file'?'folder':'download'),document.createTextNode(source==='cached'?'Clipboard':source==='folder-file'?'Downloads folder':'Recent downloads'),el('span','count',String(found.length)));
-        if(!found.length){if(source==='folder-file'&&folder.status!=='connected')continue;const empty=el('div','empty',q?'No matching files':source==='cached'?'No clipboard files yet. Copy an image, or paste it here with Ctrl+V.':source==='folder-file'?'No files in the connected folder':'No recent downloads');empty.style.gridColumn='1/-1';grid.append(empty);}
-        else for(const item of found)grid.append(tile(item,source));
+        const found=C.sortItems(items.filter(x=>(x.relative||x.name).toLowerCase().includes(q)&&(!prefs.hideIncompatible||!target||C.accept(x.name,x.type,target.accept))),prefs.sort);
+        const count=heading.querySelector('.count');
+        if(count)count.textContent=String(found.length);
+        else heading.replaceChildren(icon(source==='cached'?'clipboard':source==='folder-file'?'folder':'download'),document.createTextNode(source==='cached'?'Clipboard':source==='folder-file'?'Downloads folder':'Recent downloads'),el('span','count',String(found.length)));
+        // Reuse unchanged tiles instead of rebuilding every SVG, image and handler.
+        const previous=rendered.get(source)||new Map(),next=new Map(),nodes=[];
+        for(const item of found){
+          const signature=[item.name,item.relative,item.type,item.size,item.time,item.thumb,prefs.previews,target?.accept];
+          let record=previous.get(item.id);
+          if(!record||!signature.every((v,i)=>v===record.signature[i]))record={signature,node:tile(item,source)};
+          next.set(item.id,record);nodes.push(record.node);
+        }
+        rendered.set(source,next);
+        const keep=new Set(nodes);
+        for(const child of Array.from(grid.children)){
+          if(keep.has(child))continue;
+          const preview=child.querySelector('[data-qf-preview]');
+          if(preview){previewObserver?.unobserve(preview);const id=preview.getAttribute('data-qf-preview');if(previewQueue.get(id)===preview)previewQueue.delete(id);}
+          child.remove();
+        }
+        if(!nodes.length){
+          if(source==='folder-file'&&folder.status!=='connected')continue;
+          const empty=el('div','empty',q?'No matching files':source==='cached'?'No clipboard files yet. Copy an image, or paste it here with Ctrl+V.':source==='folder-file'?'No files in the connected folder':'No recent downloads');
+          empty.style.gridColumn='1/-1';grid.append(empty);
+        }else{
+          nodes.forEach((node,i)=>{
+            const fresh=node.parentNode!==grid;
+            if(grid.children[i]!==node)grid.insertBefore(node,grid.children[i]||null);
+            const preview=fresh&&node.querySelector('[data-qf-preview]');
+            if(preview)previewObserver?.observe(preview);
+            if(target)node.setAttribute('aria-pressed',String(selection.has(node.getAttribute('data-qf-key'))));
+          });
+        }
       }
     }
     function paintFolder(){
@@ -247,11 +277,12 @@
       catch(e){if(id!==folderRequest)return;folder={status:'error',error:e.message,name:'',files:[],limited:false};}
       finally{clearTimeout(timer);}
       // If a previously selected folder file disappears or changes, require a new selection.
+      previewCache.clear();
       const ids=new Set(folder.files.map(x=>keyOf(x,'folder-file')));
       for(const [key,value] of selection)if(value.source==='folder-file'&&!ids.has(key))selection.delete(key);
       paintFolder();render(true);syncSelection();
     }
-    async function refresh(){const id=++refreshId;const next=await request('list');if(id!==refreshId)return;state=privateMode?{...next,files:history.list(),auto:state.auto}:next;auto.checked=state.auto;paintSettings();render();syncSelection();if(folderRequest===0)void refreshFolder();}
+    async function refresh(){const id=++refreshId;const next=await request('list');if(id!==refreshId||!root.host.isConnected)return;state=privateMode?{...next,files:history.list(),auto:state.auto}:next;auto.checked=state.auto;paintSettings();render();syncSelection();if(folderRequest===0)void refreshFolder();}
     async function thumb(blob) {
       if(!/^image\/(png|jpeg|gif|webp)$/.test(blob.type))return null;
       let img;
@@ -259,23 +290,36 @@
     }
     async function store(blob,filename){
       if(!blob.size||blob.size>16*1024*1024)throw Error('Cache limit: 16 MB per file. Use Browse files for larger files.');
-      const data=C.base64(new Uint8Array(await blob.arrayBuffer()));
       const preview=await thumb(blob);
       if(privateMode){
         const id='private-'+(++privateSequence);
-        const entry=history.add({id,name:C.name(filename).slice(0,255),type:blob.type||C.mime(filename),size:blob.size,time:Date.now(),thumb:preview,data});
+        const entry=history.add({id,name:C.name(filename).slice(0,255),type:blob.type||C.mime(filename),size:blob.size,time:Date.now(),thumb:preview,data:blob});
         const ids=new Set(history.list().map(x=>x.id));
         for(const [key,item] of selection)if(item.source==='cached'&&!ids.has(item.item.id))selection.delete(key);
         return entry;
       }
+      const data=C.base64(new Uint8Array(await blob.arrayBuffer()));
       const entry=await request('cache',{name:filename,type:blob.type,data,thumb:preview,clipboard:filename.startsWith('Clipboard-')});
       // Retain the actual current-session bytes, even if history is evicted in another tab.
-      liveFiles.set(entry.id,{name:entry.name,type:entry.type,data});
-      while(liveFiles.size>12)liveFiles.delete(liveFiles.keys().next().value);
+      liveFiles.delete(entry.id);liveFiles.set(entry.id,{name:entry.name,type:entry.type,data:blob});
+      let retained=0,count=0;
+      for(const [id,value] of [...liveFiles].reverse()){
+        if(count>=12||retained+value.data.size>64*1024*1024)liveFiles.delete(id);
+        else{retained+=value.data.size;count++;}
+      }
       return entry;
     }
-    async function run(fn){if(busy)return;setBusy(true);try{await fn();await refresh();}catch(e){status.textContent=e.message||'Operation failed.';}finally{setBusy(false);}}
-    function capture(automatic=false){return run(async()=>{
+    async function run(fn){if(busy||autoCapturing)return;setBusy(true);try{await fn();await refresh();}catch(e){status.textContent=e.message||'Operation failed.';}finally{setBusy(false);}}
+    async function automaticCapture(fn){
+      if(busy||autoCapturing||!root.host.isConnected)return;
+      autoCapturing=true;read.disabled=true;
+      try{await fn();if(root.host.isConnected)await refresh();}
+      catch(e){if(!busy&&root.host.isConnected)status.textContent=e.message||'Clipboard capture failed.';}
+      finally{autoCapturing=false;read.disabled=busy;}
+    }
+    function capture(automatic=false){
+      const report=message=>{if(!automatic||(!busy&&root.host.isConnected))status.textContent=message;};
+      return (automatic?automaticCapture:run)(async()=>{
       let files=[],blocked=false,skipped=0;
       try{files=await QFClipboard.readAsync();}catch{blocked=true;}
       if(!files.length){
@@ -287,14 +331,15 @@
       }
       let count=0,errors=[];
       for(const blob of files){
+        if(automatic&&!root.host.isConnected)return;
         const filename=blob.name||'Clipboard-'+Date.now()+'.png';
         try{await store(blob,filename.startsWith('Clipboard-')?filename:filename==='image.png'?'Clipboard-'+Date.now()+'.png':filename);count++;}
         catch(e){errors.push(e.message);}
       }
-      if(count)status.textContent=count+' clipboard file'+(count===1?'':'s')+' captured.'+(skipped||errors.length?' Some files exceeded the cache limit.':'');
-      else if(errors.length)status.textContent=errors[0];
-      else if(blocked)status.textContent='Clipboard read blocked. Press Ctrl+V in this picker to add an image.';
-      else if(!automatic)status.textContent='No image or file exposed by the clipboard.';
+      if(count)report(count+' clipboard file'+(count===1?'':'s')+' captured.'+(skipped||errors.length?' Some files exceeded the cache limit.':''));
+      else if(errors.length)report(errors[0]);
+      else if(blocked)report('Clipboard read blocked. Press Ctrl+V in this picker to add an image.');
+      else if(!automatic)report('No image or file exposed by the clipboard.');
     });}
     file.addEventListener('change',trusted(()=>{const selected=Array.from(file.files||[]);file.value='';run(async()=>{let count=0;for(const f of selected){await store(f,f.name);count++;}status.textContent=count+' file(s) added.';});}));
     function paste(e){const files=Array.from(e.clipboardData?.files||[]);if(!files.length)return;e.preventDefault();e.stopPropagation();run(async()=>{for(const f of files)await store(f,f.name||'Clipboard.png');status.textContent='Clipboard files added.';});}
@@ -304,8 +349,9 @@
     search.addEventListener('input',()=>render());
     async function resolveFile(item,source){
       const value=source==='cached'&&privateMode?history.get(item.id):source==='cached'&&liveFiles.has(item.id)?liveFiles.get(item.id):await request(source,{id:item.id});
-      if(!value||typeof value.data!=='string')throw Error('File contents are unavailable.');
-      return new File([C.bytes(value.data)],value.name,{type:value.type||C.mime(value.name)});
+      if(!value||(!(value.data instanceof Blob)&&typeof value.data!=='string'))throw Error('File contents are unavailable.');
+      const data=value.data instanceof Blob?value.data:C.bytes(value.data);
+      return new File([data],value.name,{type:value.type||C.mime(value.name)});
     }
     async function choose(item,source){
       if(busy)return;
@@ -334,7 +380,10 @@
       setBusy(true);status.textContent='Preparing selected files…';
       try{
         const transfer=new DataTransfer();let total=0;
-        for(const {item,source} of selection.values()){
+        // Snapshot selection; reject oversized batches before allocating file bytes.
+        const selected=[...selection.values()];
+        if(selected.reduce((sum,{item})=>sum+item.size,0)>64*1024*1024)throw Error('Selected files exceed 64 MB. Use Browse files for larger batches.');
+        for(const {item,source} of selected){
           let f;
           try{f=await resolveFile(item,source);}catch(e){throw Error(item.name+': '+e.message);}
           if(!C.accept(f.name,f.type,target.accept))throw Error(f.name+': file type is not accepted.');
@@ -355,8 +404,15 @@
     }
     if(!popup){panel.setAttribute('aria-modal','true');if(!isolate)shell.addEventListener('click',trusted(e=>{if(e.target===shell)onClose();}));shell.addEventListener('keydown',trusted(e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}));}
     search.focus({preventScroll:true});
-    // Read the setting independently of the slower downloads query. Default ON.
-    api.storage.local.get(['auto','qfAppearance']).then(settings=>{prefs=C.normalizePrefs(settings.qfAppearance);auto.checked=privateMode?false:settings.auto!==false;state.auto=auto.checked;paintSettings();settingsButton.disabled=false;if(auto.checked)return capture(true);return refresh();}).catch(e=>{settingsButton.disabled=false;status.textContent=e.message;});
+    // Render existing files before automatic clipboard reads; selection remains
+    // available while the background capture finishes.
+    api.storage.local.get(['auto','qfAppearance']).then(async settings=>{
+      if(!root.host.isConnected)return;
+      prefs=C.normalizePrefs(settings.qfAppearance);auto.checked=privateMode?false:settings.auto!==false;
+      state.auto=auto.checked;paintSettings();settingsButton.disabled=false;
+      await refresh();
+      if(auto.checked&&!busy&&root.host.isConnected)void capture(true);
+    }).catch(e=>{settingsButton.disabled=false;status.textContent=e.message;});
     // Window capture shields the private shadow from the website; route only real
     // user clicks to our registered controls, never page-generated events.
     return {

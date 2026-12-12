@@ -7,23 +7,60 @@ const MAX_CACHE=16*1024*1024, MAX_TOTAL=64*1024*1024, MAX_FILE=32*1024*1024;
 let dbPromise, wasmPromise, offscreenPromise, writes=Promise.resolve();
 function db() {
   if (!dbPromise) dbPromise=new Promise((resolve,reject)=>{
-    const r=indexedDB.open('zen-quickfiles',1);
-    r.onupgradeneeded=()=>r.result.createObjectStore('files',{keyPath:'id'});
-    r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error);
+    const r=indexedDB.open('zen-quickfiles',2);
+    r.onupgradeneeded=event=>{
+      const d=r.result, tx=r.transaction;
+      const files=event.oldVersion===0?d.createObjectStore('files',{keyPath:'id'}):tx.objectStore('files');
+      const payloads=d.createObjectStore('payloads',{keyPath:'id'});
+      if(event.oldVersion===1){
+        // One atomic transaction: preserve IDs, metadata and exact file bytes.
+        // On an unexpected error the whole upgrade rolls back to v1.
+        const scan=files.openCursor();
+        scan.onsuccess=()=>{
+          const cursor=scan.result;
+          if(!cursor)return;
+          try{
+            const {data,...metadata}=cursor.value;
+            const bytes=C.bytes(data);
+            if(bytes.length!==metadata.size)throw Error('Invalid legacy file size');
+            payloads.put({id:metadata.id,bytes});
+            cursor.update(metadata);
+            cursor.continue();
+          }catch{tx.abort();}
+        };
+      }
+    };
+    r.onsuccess=()=>{
+      const d=r.result;
+      d.onversionchange=()=>{d.close();dbPromise=null;};
+      resolve(d);
+    };
+    r.onerror=()=>reject(r.error);
   }).catch(e=>{dbPromise=null;throw e;});
   return dbPromise;
 }
-async function query(mode,fn) {
+async function query(mode,fn,stores=['files']) {
   const d=await db();
   return new Promise((resolve,reject)=>{
-    const t=d.transaction('files',mode); let result;
-    try { const r=fn(t.objectStore('files')); if(r) r.onsuccess=()=>{result=r.result;}; }
+    const t=d.transaction(stores,mode); let result;
+    try { const r=fn(t.objectStore('files'),t); if(r) r.onsuccess=()=>{result=r.result;}; }
     catch(e){t.abort();reject(e);return;}
     t.oncomplete=()=>resolve(result); t.onerror=()=>reject(t.error); t.onabort=()=>reject(t.error||Error('Storage transaction aborted'));
   });
 }
+async function cached(id){
+  if(typeof id!=='string')throw Error('Invalid item');
+  const d=await db();
+  const [entry,payload]=await new Promise((resolve,reject)=>{
+    const t=d.transaction(['files','payloads'],'readonly');
+    const a=t.objectStore('files').get(id),b=t.objectStore('payloads').get(id);
+    t.oncomplete=()=>resolve([a.result,b.result]);
+    t.onabort=t.onerror=()=>reject(t.error||Error('Storage read failed'));
+  });
+  if(!entry||!payload)throw Error('File was removed from history.');
+  return {...entry,data:C.base64(payload.bytes)};
+}
 const serial=fn=>{const p=writes.then(fn);writes=p.catch(()=>{});return p;};
-const meta=({data,...rest})=>rest;
 async function classify(b) {
   try {
     wasmPromise ||= fetch(api.runtime.getURL('core.wasm')).then(r=>{if(!r.ok)throw Error('WASM unavailable');return r.arrayBuffer();}).then(b=>WebAssembly.instantiate(b)).then(x=>x.instance.exports);
@@ -43,20 +80,40 @@ async function cache(m) {
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
   const id=hash+':'+(m.clipboard===true?'clipboard':filename);
   const thumb=kind>=1&&kind<=4&&typeof m.thumb==='string'&&m.thumb.length<65000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb)?m.thumb:null;
-  const entry={id,name:filename,type:resolved,size:b.length,time:Date.now(),thumb,data:m.data};
+  const entry={id,name:filename,type:resolved,size:b.length,time:Date.now(),thumb};
   return serial(async()=>{
-    const all=(await query('readonly',s=>s.getAll())).filter(x=>x.id!==id).map(meta).sort((a,b)=>b.time-a.time);
+    // Metadata-only enumeration and atomic metadata/payload eviction.
+    const all=(await query('readonly',s=>s.getAll())).filter(x=>x.id!==id).sort((a,b)=>b.time-a.time);
     let sum=entry.size,count=1; const remove=[];
     for(const x of all){if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}}
-    await query('readwrite',s=>{for(const k of remove)s.delete(k);s.put(entry);});
-    return meta(entry);
+    await query('readwrite',(s,t)=>{
+      const payloads=t.objectStore('payloads');
+      for(const k of remove){s.delete(k);payloads.delete(k);}
+      s.put(entry);payloads.put({id,bytes:b});
+    },['files','payloads']);
+    return entry;
   });
+}
+// Bounded, per-mode in-memory cache. Never persist private download icons.
+const iconCache=new Map(), ICON_TTL=60000;
+async function downloadIcon(x,privateMode){
+  const key=String(privateMode)+':'+x.id+':'+x.filename+':'+x.endTime;
+  const hit=iconCache.get(key);
+  if(hit&&Date.now()-hit.time<ICON_TTL)return hit.promise;
+  const promise=(async()=>{
+    try{
+      const v=await api.downloads.getFileIcon(x.id,{size:32});
+      return typeof v==='string'&&v.length<=65000&&/^data:image\/(png|jpeg|webp);base64,/.test(v)?v:null;
+    }catch{return null;}
+  })();
+  iconCache.delete(key);iconCache.set(key,{time:Date.now(),promise});
+  while(iconCache.size>128)iconCache.delete(iconCache.keys().next().value);
+  return promise;
 }
 async function downloads(privateMode=false) {
   const items=await api.downloads.search({state:'complete',limit:200,orderBy:['-startTime']});
   return Promise.all(items.filter(x=>x.exists!==false&&(x.incognito===true)===privateMode).slice(0,35).map(async x=>{
-    let icon=null;
-    try {const v=await api.downloads.getFileIcon(x.id,{size:32});if(typeof v==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(v))icon=v;}catch{}
+    const icon=await downloadIcon(x,privateMode);
     return {id:x.id,name:C.name(x.filename),type:x.mime||C.mime(x.filename),size:Math.max(0,x.fileSize||x.totalBytes||0),time:Date.parse(x.endTime||x.startTime)||0,thumb:icon};
   }));
 }
@@ -110,6 +167,19 @@ const folderServices={
   localIndex:url=>authorizedLocal('folder-index',{url}),
   localRead:(url,maxBytes=MAX_FILE)=>authorizedLocal('read-local',{url,maxBytes})
 };
+// Only thumbnail lookups may reuse directory metadata briefly. Explicit
+// refresh and attachment always revalidate against the actual directory.
+const previewIndexes=new Map();
+async function previewIndex(url,privateMode){
+  if(!globalThis.QFFolderIndex||!await QFFolderIndex.allowed())throw Error('File URL access is not enabled in extension settings.');
+  const key=String(privateMode)+':'+url,hit=previewIndexes.get(key);
+  if(hit&&Date.now()-hit.time<2000)return hit.promise;
+  const promise=folderServices.localIndex(url);
+  const entry={time:Date.now(),promise};
+  previewIndexes.delete(key);previewIndexes.set(key,entry);
+  while(previewIndexes.size>4)previewIndexes.delete(previewIndexes.keys().next().value);
+  try{return await promise;}catch(e){if(previewIndexes.get(key)===entry)previewIndexes.delete(key);throw e;}
+}
 api.runtime.onInstalled.addListener(()=>{if(!api.extension?.inIncognitoContext)globalThis.QFFolder?.cleanup().catch(()=>{});});
 async function handle(m,privateMode=false) {
   // Private clipboard files and preferences live only inside the current picker.
@@ -120,14 +190,14 @@ async function handle(m,privateMode=false) {
   }
   switch(m?.op){
     case 'clipboard': return clipboard();
-    case 'folder-list': return globalThis.QFFolder?QFFolder.list(folderServices):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
+    case 'folder-list': previewIndexes.clear();return globalThis.QFFolder?QFFolder.list(folderServices):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
     case 'folder-file': if(!globalThis.QFFolder)throw Error('Folder support unavailable.');return QFFolder.read(m.id,folderServices);
-    case 'folder-preview': if(!globalThis.QFFolder)return null;return QFFolder.preview(m.id,folderServices);
-    case 'folder-config': await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;
-    case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time).map(meta),downloads:ds,auto:settings.auto!==false};}
+    case 'folder-preview': if(!globalThis.QFFolder)return null;return QFFolder.preview(m.id,{...folderServices,localIndex:url=>previewIndex(url,privateMode)});
+    case 'folder-config': previewIndexes.clear();await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;
+    case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time),downloads:ds,auto:settings.auto!==false};}
     case 'cache': return cache(m);
-    case 'cached': {if(typeof m.id!=='string')throw Error('Invalid item');const x=await query('readonly',s=>s.get(m.id));if(!x)throw Error('File was removed from history.');return x;}
-    case 'clear': return serial(()=>query('readwrite',s=>s.clear()));
+    case 'cached': return cached(m.id);
+    case 'clear': return serial(()=>query('readwrite',(s,t)=>{s.clear();t.objectStore('payloads').clear();},['files','payloads']));
     case 'auto': await api.storage.local.set({auto:m.value===true});return true;
     case 'download': return readDownload(m.id,privateMode);
     case 'show': await findDownload(m.id,privateMode);await api.downloads.show(m.id);return true;

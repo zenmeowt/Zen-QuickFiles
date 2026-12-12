@@ -18,8 +18,18 @@
     if (p.startsWith('/')) return 'file://' + p.split('/').map(encodeURIComponent).join('/');
     throw Error('Unsupported local path');
   };
-  const bytes = s => { const raw=atob(s); return Uint8Array.from(raw,c=>c.charCodeAt(0)); };
-  const base64 = b => { let s=''; for(let i=0;i<b.length;i+=32768) s+=String.fromCharCode(...b.subarray(i,i+32768)); return btoa(s); };
+  // Native codecs on newer engines, bounded allocation fallback elsewhere.
+  const bytes = s => {
+    if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(s);
+    const raw=atob(s),out=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+    return out;
+  };
+  const base64 = b => {
+    if(typeof b.toBase64==='function')return b.toBase64();
+    let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode(...b.subarray(i,i+32768));
+    return btoa(s);
+  };
   const header = b => {
     const h=new Uint8Array(12); h.set(b.subarray(0,12)); const d=new DataView(h.buffer);
     return [d.getUint32(0,true),d.getUint32(4,true),d.getUint32(8,true),Math.min(b.length,12)];
@@ -36,8 +46,9 @@
       previews:p.previews!==false,sizes:p.sizes!==false,hideIncompatible:p.hideIncompatible===true
     };
   }
+  const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
   function sortItems(items,mode){
-    const byName=(a,b)=>String(a.name||'').localeCompare(String(b.name||''),undefined,{numeric:true,sensitivity:'base'});
+    const byName=(a,b)=>collator.compare(String(a.name||''),String(b.name||''));
     const recent=(a,b)=>(b.time||0)-(a.time||0)||byName(a,b);
     const compare={
       recent,oldest:(a,b)=>(a.time||0)-(b.time||0)||byName(a,b),
