@@ -11,7 +11,7 @@
   const modalOf=t=>t instanceof Element?t.closest(dialogSelector):null;
   function close(s=current,restore=true){
     if(!s||s!==current)return;
-    current=null;s.observer?.disconnect();s.host.remove();
+    current=null;s.observer?.disconnect();s.ui?.dispose();s.host.remove();
     if(restore&&s.focus?.isConnected)try{s.focus.focus({preventScroll:true});}catch{}
   }
   function resolve(s){
@@ -81,7 +81,7 @@
     if(!inside(e,s))return;
     e.stopImmediatePropagation();
     if(e.type==='click'&&e.isTrusted)s.ui?.activate(e);
-    else if(e.type==='keydown'&&e.isTrusted&&e.key==='Escape'){e.preventDefault();close(s);}
+    else if(e.type==='keydown'&&e.isTrusted){if(!s.ui?.keydown(e)&&e.key==='Escape'){e.preventDefault();close(s);}}
     else if(e.type==='paste'&&e.isTrusted)s.ui?.paste(e);
     else if(e.type==='input'&&e.isTrusted)s.ui?.input(e);
   };

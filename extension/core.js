@@ -35,7 +35,7 @@
     return [d.getUint32(0,true),d.getUint32(4,true),d.getUint32(8,true),Math.min(b.length,12)];
   };
   const size = n => n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(0)+' KB' : (n/1048576).toFixed(1)+' MB';
-  const DEFAULT_PREFS=Object.freeze({layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false});
+  const DEFAULT_PREFS=Object.freeze({layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false,density:'comfortable',glass:true});
   function normalizePrefs(value){
     const p=value&&typeof value==='object'?value:{};
     const gridSize=typeof p.gridSize==='number'&&Number.isFinite(p.gridSize)?Math.max(80,Math.min(200,Math.round(p.gridSize/10)*10)):DEFAULT_PREFS.gridSize;
@@ -43,7 +43,7 @@
       layout:p.layout==='list'?'list':'grid',gridSize,
       theme:['dark','light','system'].includes(p.theme)?p.theme:'dark',
       sort:['recent','oldest','name','name-desc','largest','smallest'].includes(p.sort)?p.sort:'recent',
-      previews:p.previews!==false,sizes:p.sizes!==false,hideIncompatible:p.hideIncompatible===true
+      previews:p.previews!==false,sizes:p.sizes!==false,hideIncompatible:p.hideIncompatible===true,density:p.density==='compact'?'compact':'comfortable',glass:p.glass!==false
     };
   }
   const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
@@ -116,5 +116,12 @@
     }
     return candidates.size===1?[...candidates][0]:null;
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder};
+  function fileCategory(item){
+    const type=String(item.type||'').toLowerCase(),ext=String(item.name||'').split('.').pop().toLowerCase();
+    if(type.startsWith('image/')||/^(png|jpe?g|gif|webp|bmp|avif|svg|ico|heic|tiff?)$/.test(ext))return 'image';
+    if(/^(audio|video)\//.test(type)||/^(mp[34]|wav|ogg|mov|mkv|webm|flac|m4a)$/.test(ext))return 'media';
+    if(/^(pdf|docx?|xlsx?|pptx?|txt|csv|rtf|odt|ods|md)$/.test(ext)||type.startsWith('text/')||type==='application/pdf')return 'document';
+    return 'other';
+  }
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory};
 })();

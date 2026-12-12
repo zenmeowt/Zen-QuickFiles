@@ -189,6 +189,19 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await page.locator('#custom').click();
   await waitNodes(cached,2);
   await verifyLayout();await verifyBrand();
+  await page.keyboard.press('Control+f');await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Alt+p');
+  const previewDialog=await waitNodes(n=>attr(n,'aria-label')==='File preview'&&attr(n,'hidden')===undefined);
+  assert.equal(previewDialog.length,1);
+  await waitNodes(n=>attr(n,'class')==='large-preview'&&attr(n,'hidden')===undefined);
+  await page.keyboard.press('Escape');await host.waitFor({state:'visible'});
+  await clickControl('data-qf-filter','document');
+  assert.equal((await pickerNodes(cached)).length,0,'Document filter included image files');
+  await clickControl('data-qf-filter','all');await waitNodes(cached,2);
+  await clickControl('data-qf-collapse','history');
+  assert.equal(attr(await control('data-qf-collapse','history'),'aria-expanded'),'false');
+  await clickControl('data-qf-collapse','history');await waitNodes(cached,2);
+  console.log('PASS: keyboard search and navigation, on-demand image preview, type filters and section collapsing');
   // Recreate the upload field while the picker is open; page capture listeners must not see picker clicks.
   await page.evaluate(()=>{const old=document.querySelector('#hidden');old.replaceWith(old.cloneNode());window.seen=0;window.autoClose=true;});
   // Select multiple files via real user clicks. Do not attach until OK.
@@ -197,6 +210,14 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   const selected=await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2);
   assert.equal(selected.length,2);
   // Customize the layout while the website's outside-click handlers are active.
+  await clickControl('data-qf-settings');
+  const settingsModal=await waitNodes(n=>attr(n,'id')==='qf-settings-dialog'&&attr(n,'aria-modal')==='true'&&attr(n,'hidden')===undefined);
+  assert.equal(settingsModal.length,1,'Settings should be an independent modal');
+  await clickControl('data-qf-option','density:compact');await waitAppearance('data-density','compact');
+  await clickControl('data-qf-toggle','glass');await waitAppearance('data-glass','false');
+  await clickControl('data-qf-toggle','glass');await waitAppearance('data-glass','true');
+  await page.keyboard.press('Escape');await host.waitFor({state:'visible'});
+  assert.equal((await pickerNodes(n=>attr(n,'id')==='qf-settings-dialog'&&attr(n,'hidden')===undefined)).length,0,'Escape did not close settings only');
   await clickControl('data-qf-settings');
   await clickControl('data-qf-option','layout:list');
   await waitAppearance('data-layout','list');
@@ -219,7 +240,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await waitAppearance('data-sort','name');
   await clickControl('data-qf-option','layout:list');
   await waitAppearance('data-layout','list');
-  await clickControl('data-qf-settings');
+  await clickControl('data-qf-settings-close');
   await verifyLayout();
   assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2)).length,2,'Settings lost file selection');
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
@@ -248,8 +269,8 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await waitAppearance('data-theme','light');await waitAppearance('data-sizes','false');
   await clickControl('data-qf-settings');await clickControl('data-qf-reset');
   await waitAppearance('data-layout','grid');await waitAppearance('data-grid-size',120);
-  await waitAppearance('data-theme','dark');await waitAppearance('data-sizes','true');
-  await clickControl('data-qf-settings');
+  await waitAppearance('data-theme','dark');await waitAppearance('data-sizes','true');await waitAppearance('data-density','comfortable');await waitAppearance('data-glass','true');
+  await clickControl('data-qf-settings-close');
   console.log('PASS: appearance persists across picker reopen, reset restores defaults');
   for(let i=0;i<2;i++){const nodes=await waitNodes(cached,2);await clickNode(nodes[i]);}
   assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true')).length,1);
@@ -269,7 +290,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await page.setViewportSize({width:390,height:720});
   await page.locator('#direct').click();await waitNodes(cached,2);await verifyLayout();
   await clickControl('data-qf-settings');await verifyLayout();
-  await clickControl('data-qf-option','layout:list');await clickControl('data-qf-settings');await verifyLayout();
+  await clickControl('data-qf-option','layout:list');await clickControl('data-qf-settings-close');await verifyLayout();
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: vector icon geometry, search spacing, no horizontal overflow, desktop and narrow viewport');
   // Open the actual toolbar document and inspect its closed shadow via CDP.

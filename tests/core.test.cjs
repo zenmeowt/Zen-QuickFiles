@@ -34,8 +34,10 @@ test('WASM exports match header packing if compiled',async t=>{
 });
 
 test('appearance preferences normalize safely and preserve valid settings',()=>{
- assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false});
- assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true});
+ assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false,density:'comfortable',glass:true});
+ assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true,density:'comfortable',glass:true});
+ assert.equal(C.normalizePrefs({density:'compact',glass:false}).density,'compact');
+ assert.equal(C.normalizePrefs({density:'compact',glass:false}).glass,false);
  assert.equal(C.normalizePrefs({gridSize:999}).gridSize,200);
  assert.equal(C.normalizePrefs({gridSize:-50}).gridSize,80);
  assert.equal(C.normalizePrefs({gridSize:'160',theme:'invalid'}).gridSize,120);
@@ -118,4 +120,11 @@ test('automatic Downloads detection uses only unambiguous conventional regular d
  assert.equal(C.downloadsFolder([record('/tmp/Downloads/a.png')]),null);
  assert.equal(C.downloadsFolder([record('/home/me/Downloads/a.png'),record('/home/other/Downloads/b.png')]),null);
  assert.equal(C.downloadsFolder([{...record('/home/me/Downloads/a.png'),incognito:true}]),null);
+});
+
+test('file category filters classify common file extensions and MIME types',()=>{
+ assert.equal(C.fileCategory({name:'art.png',type:'application/octet-stream'}),'image');
+ assert.equal(C.fileCategory({name:'manual.pdf',type:'application/pdf'}),'document');
+ assert.equal(C.fileCategory({name:'movie.mp4',type:'video/mp4'}),'media');
+ assert.equal(C.fileCategory({name:'archive.zip',type:'application/zip'}),'other');
 });
