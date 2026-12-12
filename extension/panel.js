@@ -494,7 +494,7 @@
       let img;
       try{img=await createImageBitmap(blob);const canvas=document.createElement('canvas');const scale=Math.min(1,160/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.75);}catch{return null;}finally{img?.close();}
     }
-    async function store(blob,filename){
+    async function store(blob,filename,automatic=false){
       if(!blob.size||blob.size>16*1024*1024)throw Error('Cache limit: 16 MB per file. Use Browse files for larger files.');
       const preview=await thumb(blob);
       if(privateMode){
@@ -505,7 +505,7 @@
         return entry;
       }
       const data=C.base64(new Uint8Array(await blob.arrayBuffer()));
-      const entry=await request('cache',{name:filename,type:blob.type,data,thumb:preview,clipboard:filename.startsWith('Clipboard-')});
+      const entry=await request('cache',{name:filename,type:blob.type,data,thumb:preview,clipboard:filename.startsWith('Clipboard-'),automatic});
       // Retain the actual current-session bytes, even if history is evicted in another tab.
       liveFiles.delete(entry.id);liveFiles.set(entry.id,{name:entry.name,type:entry.type,data:blob});
       let retained=0,count=0;
@@ -539,7 +539,7 @@
       for(const blob of files){
         if(automatic&&!root.host.isConnected)return;
         const filename=blob.name||'Clipboard-'+Date.now()+'.png';
-        try{await store(blob,filename.startsWith('Clipboard-')?filename:filename==='image.png'?'Clipboard-'+Date.now()+'.png':filename);count++;}
+        try{await store(blob,filename.startsWith('Clipboard-')?filename:filename==='image.png'?'Clipboard-'+Date.now()+'.png':filename,automatic);count++;}
         catch(e){errors.push(e.message);}
       }
       if(count)report(count+' clipboard file'+(count===1?'':'s')+' captured.'+(skipped||errors.length?' Some files exceeded the cache limit.':''));

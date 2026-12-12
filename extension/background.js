@@ -85,6 +85,9 @@ async function cache(m) {
     // Metadata-only enumeration and atomic metadata/payload eviction.
     const all=await query('readonly',s=>s.getAll());
     const previous=all.find(x=>x.id===id);
+    // Reopening the picker with an unchanged clipboard must not replace the
+    // existing tile under the user's pointer or rewrite identical bytes.
+    if(previous&&m.clipboard===true&&m.automatic===true)return previous;
     entry.favorite=previous?.favorite===true;
     let sum=entry.favorite?0:entry.size,count=entry.favorite?0:1;const remove=[];
     for(const x of all.filter(x=>x.id!==id&&!x.favorite).sort((a,b)=>b.time-a.time)){

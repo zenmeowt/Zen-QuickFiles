@@ -467,6 +467,10 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     await managementPage.goto(origin+'/popup.html');
     const result=await managementPage.evaluate(async()=>{
       const send=async(op,args={})=>{const r=await chrome.runtime.sendMessage({op,...args});if(!r.ok)throw Error(r.error);return r.value;};
+      const first=await send('cache',{name:'Clipboard-100.png',type:'image/png',data:'YWJj',clipboard:true});
+      const duplicate=await send('cache',{name:'Clipboard-200.png',type:'image/png',data:'YWJj',clipboard:true,automatic:true});
+      if(first.id!==duplicate.id||first.name!==duplicate.name||first.time!==duplicate.time)throw Error('Automatic duplicate capture replaced existing history metadata');
+      await send('history-manage',{id:first.id,action:'delete'});
       const file=await send('cache',{name:'favorite-fixture.txt',type:'text/plain',data:'YWJj'});
       await send('history-manage',{id:file.id,action:'pin'});
       await send('remember',{items:[{source:'cached',id:file.id}]});
