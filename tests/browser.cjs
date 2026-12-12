@@ -591,8 +591,31 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     const stable=await geometry(await panelNode(),String(function(){const r=this.getBoundingClientRect();return {w:r.width,h:r.height,resize:this.hasAttribute('data-resizing'),overflow:this.scrollWidth-this.clientWidth};}));
     assert.ok(stable.w>0&&stable.h>0&&!stable.resize&&stable.overflow<=1,'Picker failed viewport transition');
   }
+  // Save and apply a named workflow using real trusted keyboard/click events.
+  await page.keyboard.press('Control+f');await page.keyboard.type('folder-274');
+  await waitCount('folder-file',1);
+  await clickControl('data-qf-settings');
+  await clickControl('data-qf-shortcut','search:alt+f');
+  await clickControl('data-qf-preset-name');
+  await page.keyboard.type('Folder workflow');
+  await clickControl('data-qf-preset-save');
+  await waitNodes(n=>attr(n,'data-qf-preset-remove')==='Folder workflow');
+  await clickControl('data-qf-settings-close');
+  await page.keyboard.press('Alt+f');
+  assert.equal(await geometry(await panelNode(),String(function(){return this.getRootNode().activeElement===this.querySelector('input[type=search]');})),true,'Custom search shortcut did not focus search');
+  await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+  await waitCount('folder-file',10);
+  await clickControl('data-qf-preset-use','Folder workflow');
+  assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');
+  const presetState=await geometry(await panelNode(),String(function(){return {query:this.querySelector('input[type=search]').value,selection:this.querySelector('[data-qf-confirm]').disabled};}));
+  assert.deepEqual(presetState,{query:'folder-274',selection:true});
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
-  console.log('PASS: all four file sections paginate independently and search includes hidden pages');
+  await page.locator('#custom').click();await host.waitFor({state:'visible'});
+  await waitNodes(n=>attr(n,'data-qf-preset-use')==='Folder workflow');
+  await clickControl('data-qf-preset-use','Folder workflow');
+  assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: all four file sections paginate independently and search includes hidden pages; custom shortcut, saved preset, selection clearing and persistence');
 
  }finally{
   if(context)await context.close();

@@ -456,8 +456,9 @@
       globalFolders=preset.global;globalButton.setAttribute('aria-pressed',String(globalFolders));folderPath='';
       changePrefs({sort:preset.sort,layout:preset.layout,pageSize:preset.pageSize,hideIncompatible:preset.hideIncompatible});
       render();paintCollections();
-      if(changedScope){clearTimeout(remoteTimer);resetRemote('folder-file');resetRemote('download');void loadRemote('folder-file',{reset:true});void loadRemote('download');}
-      else {resetRemote('folder-file');void loadRemote('folder-file');}
+      clearTimeout(remoteTimer);
+      resetRemote('folder-file');resetRemote('download');
+      void loadRemote('folder-file',{reset:changedScope});void loadRemote('download');
       status.textContent='Preset applied. Select files to attach.';
     }
     sectionLabel('File management');
@@ -545,6 +546,7 @@
       panel.style.setProperty('--tile-size',prefs.gridSize+'px');
       paintCustomTheme();paintSectionEditor();paintPresets();
       for(const [key,row] of shortcutRows)for(const b of row.children)b.setAttribute('aria-pressed',String(b.getAttribute('data-qf-shortcut')===key+':'+prefs.shortcuts[key]));
+      help.textContent='Files stay local. Paste with Ctrl+V. Search: ext:png, type:image, size:>5mb, folder:Downloads. Search: '+shortcutLabel(prefs.shortcuts.search)+'; preview: '+shortcutLabel(prefs.shortcuts.preview)+'; actions: '+shortcutLabel(prefs.shortcuts.actions)+'; attach: '+shortcutLabel(prefs.shortcuts.attach)+'. Arrows navigate, Space selects, Esc closes. Enable download access in toolbar Settings.';
       slider.value=String(prefs.gridSize);sliderValue.textContent=prefs.gridSize+' px';
       slider.disabled=prefs.layout==='list';
       sliderRow.setAttribute('aria-disabled',String(slider.disabled));
