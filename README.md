@@ -1,66 +1,152 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="100" alt="Zen QuickFiles logo">
+
 # Zen QuickFiles
 
-A standalone, local-first browser extension inspired by Opera Easy Files. Clipboard history is always shown before recent downloads. No native companion, server, analytics, or external runtime.
+**Your files, one click away.**
 
-## Install
-Open the repository's **Actions** tab, select a successful **Build extensions** run, and download the Chromium or Firefox artifact. Extract the artifact and, if it contains another ZIP, extract that ZIP too.
+A fast, local-first file picker for your browser. Find clipboard images, favorite files, recent downloads and connected folders without digging through your file explorer.
 
-- Chrome, Brave, Edge, Opera, Opera GX, Vivaldi and other compatible Chromium browsers: open the browser's extensions page (e.g. chrome://extensions or opera://extensions), enable Developer mode and choose **Load unpacked**, selecting the extracted Chromium folder.
-- Firefox: open about:debugging#/runtime/this-firefox, select **Load Temporary Add-on**, and select the extracted Firefox manifest.json. Temporary installs are removed on browser restart. Persistent Firefox installs require Mozilla signing.
-- Safari is not supported by this build.
+[![Latest release](https://img.shields.io/github/v/release/zenmeowt/Zen-QuickFiles?style=for-the-badge&color=8059df)](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/zenmeowt/Zen-QuickFiles/build.yml?branch=main&style=for-the-badge)](https://github.com/zenmeowt/Zen-QuickFiles/actions)
+[![Downloads](https://img.shields.io/github/downloads/zenmeowt/Zen-QuickFiles/total?style=for-the-badge&color=5279d7)](https://github.com/zenmeowt/Zen-QuickFiles/releases)
 
-## Use
-Click a website upload field or a custom Browse files button to open the picker. The extension handles direct input clicks, programmatic input.click() from user actions, and supported showPicker() calls. Reload any already-open pages after upgrading. Clipboard appears first; recent completed downloads appear below. Clipboard is read automatically each time the picker or toolbar popup opens (disable Auto-read clipboard in Settings if desired). Use Read clipboard to refresh or Ctrl+V to paste a file. Browser APIs may not expose filesystem copy operations. Text is never stored. Clipboard capture is not continuous and cannot recover copies made before installation.
-Select one or more compatible cached files or downloads, then press Attach. Single-file website inputs permit only one selection. The picker attaches the entire successful batch in one change event. It isolates trusted picker interactions at window capture to avoid website outside-click handlers, retains selections until Attach/Cancel, and safely recovers a unique replacement of the original upload field. It does not attach to unrelated forms if the original upload dialog is removed. Some sites with unusual focus or event handling may still need the native picker. Chromium may require **Allow access to file URLs** on the extension details page and the **Enable download file access** button in the extension's toolbar popup Settings. Downloads metadata is available without local-file permission. Direct reads of local downloads are browser-dependent, particularly in Firefox; if denied, use **Browse files** to attach the original through the native picker. **Add to clipboard history** lets you explicitly cache local files for reuse on browsers that cannot read download paths. It does not change the OS clipboard. Only regular upload inputs are supported; detached or closed-shadow inputs, restricted pages, cross-origin frame restrictions and some sites may require the native picker. Opera's own Easy Files may also appear when using Browse files; disable Opera's native feature if you prefer only this extension.
-The toolbar popup lets you capture and manage cached items, save a cached file or show a download in its folder. It is not tied to a website upload field.
+[**Download latest release**](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest) · [Quick start](#-quick-start) · [Automatic updates](#-automatic-updates) · [Support](SUPPORT.md)
 
-### Customize the picker
-Click the Settings gear in the picker or toolbar popup. Choose Grid or List view, adjust the grid tile size between 80 and 200 CSS pixels, select Dark, Light, or System theme, and sort each section by newest, oldest, filename, largest or smallest. Toggle image thumbnails, file-size labels, incompatible files, and automatic clipboard capture. Display changes apply live and are saved locally, shared between the picker and toolbar popup on opening. Grid tile size is disabled in List view; clipboard always precedes downloads. Reset display restores appearance defaults without clearing history or changing the separate clipboard setting.
+</div>
 
-## Private browsing (v0.6.4)
-Enable **Allow in incognito**, **Allow in InPrivate**, or **Run in Private Windows** in the browser's extension details. Reload private tabs after upgrading. The private picker supports explicit clipboard reads, paste, temporary imports, uploads and private download history where the browser exposes it. Auto-read is off by default in private pickers; private display and auto-read changes apply only until the picker closes. Private clipboard entries never enter persistent history, and regular history is not shown in private windows. Existing authorized folder access is read-only where available; manage connections and permissions in a regular window. Local folders and the system clipboard are inherently shared with the OS; the browser may block access in private windows. Use native Browse if a browser denies local access. Chromium uses split mode and Firefox uses spanning mode. Real private-window testing on supported browsers is still required.
+---
 
-## Stable release (v1.0.0)
-The existing picker, glass theme, settings, favorites, private-mode isolation, and ten-file pages are retained. Refresh Recent downloads explicitly to discover new or removed records without reopening the picker. Expired or restarted worker snapshots cannot be confused with earlier pages. A history or preferences storage failure no longer prevents independent folder/download loading; automatic capture is paused when preferences or history cannot be read. File reads reject known missing downloads and downloads whose actual size no longer matches browser metadata. Closing the picker stops remaining attachment preparation and discards pending thumbnail results. Releases include SHA256SUMS.txt for package integrity. No new browser permissions or history database migration are required.
+## ✨ Meet your new file picker
 
-See [CHANGELOG.md](CHANGELOG.md) for release history and [SUPPORT.md](SUPPORT.md) for installation, troubleshooting and compatibility checks.
+<p align="center">
+<img src="https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/picker-dark.png" width="48%" alt="QuickFiles dark glass picker">
+<img src="https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/settings-light.png" width="48%" alt="QuickFiles light settings">
+</p>
 
-## Large folders and scrolling (v0.9.3)
-Folder and download listing count caps are removed. A picker-scoped in-memory metadata snapshot supports global filtering and sorting, with only ten requested records per IPC page and lazy download icons. Live folder enumeration yields periodically and cancels when the picker closes; browser-generated path indexes and download API results are still retrieved as whole metadata listings. Snapshots expire after three minutes of inactivity and are bounded in number. The existing 8 MiB local directory-index response safety limit, four-level folder depth and attachment/clipboard byte limits remain. Header, search and file sections share a scroll surface, while the attach footer remains accessible. Backdrop blur is suspended during viewport/fullscreen changes to reduce compositor artifacts.
+> Screenshots are captured from the Chromium browser regression suite. The glass effect varies with the page behind it.
 
-## Progressive file lists (v0.9.2)
-Clipboard, Favorites, Connected folders and Recent downloads each start with ten matching files. Show more reveals up to ten additional files in that section; Show less restores the first ten. Search, file-type filters, sorting and Recently used operate on the complete available metadata list before pagination. Changing filters or sort resets the visible limits, and switching folders resets that folder's limit. Selections remain intact when expanding or shrinking sections. Existing history, folder-scan and download-list safety limits are unchanged.
+| | Feature | What it does |
+|:--:|---|---|
+| 📋 | Clipboard | Capture images and files, paste, or import files for reuse. |
+| ⭐ | Favorites | Pin important cached files so normal history eviction keeps them. |
+| 📁 | Folders | Connect up to six folders; discover conventional Downloads locations when authorized. |
+| ⬇️ | Downloads | Browse recent completed downloads; refresh without closing the picker. |
+| 🔍 | Smart search | Find files by name, type, extension, folder, size or date. |
+| ⚡ | Progressive loading | Start with ten files per section; choose 20, 30 or 50 if preferred. |
+| 🎨 | Glass interface | Dark, Light and System themes, four accent colors, grid/list layouts and density controls. |
+| 🖱️ | File actions | Right-click a file to preview, select, pin, rename a cached copy or remove it; locate downloads. |
+| 🔒 | Privacy | Local file storage, temporary private history and optional permissions. |
+| ⚙️ | Workflow | Optional double-click attach, drag-and-drop into history, preference backup and website exclusions. |
 
-## Interface refinement (v0.9.1)
-The file picker gives more space to files with a compact search/capture row, type filters, contextual history controls, shorter image tiles, readable clipboard names, and a minimal attachment footer. Auto-read and local download permission controls are in Settings; Clear history requires a second confirmation. The glass theme uses translucent surfaces and a single backdrop blur, with solid mode retained. The toolbar popup uses its own ambient background (browser toolbars do not expose the desktop backdrop).
+## 🚀 Quick start
 
-## Interface (v0.9.0)
-Glassmorphism is enabled by default and can be switched off in Settings. The separate Settings dialog keeps the current selection and search, applies changes live, and closes with Done or Escape. Comfortable and Compact densities work with grid and list layouts. Type filters, collapsible sections and a selection size summary are available in the picker. Ctrl+F focuses search, Arrow Down enters the files, arrow keys navigate, Space selects a focused tile, Enter in the search field attaches selected files, and Alt+P opens a focused or selected file preview. Preview is explicit, local, restricted to supported raster images up to 8 MiB, and rendered as a bounded image; unsupported types show metadata only. Preview and Settings close before the picker itself on Escape. Existing data, file permissions and storage limits are unchanged.
+### Chromium (Chrome, Edge, Brave, Opera, Opera GX, Vivaldi)
 
-## File management (v0.8.0)
-Use Manage history and select a clipboard/history tile to pin, unpin or delete it. Favorites have a separate 12-file / 64 MiB limit and survive normal history eviction and Clear history; delete favorites individually. Clear recent removes upload references, not files. Recently used filters the currently available files in each section using up to 30 recent successful upload references, without copying file contents or recording websites. Select a connected folder to browse its files; up to six folders can be connected independently. Only one is scanned at a time to protect startup speed. Search supports plain filenames and tokens such as `ext:png`, `type:image`, `folder:Downloads`, `size:>5mb`, `after:2026-01-01`, and `before:2026-12-31`. Combine filters with spaces. Private browsing does not expose persistent favorites or recently used history and cannot change folder connections.
- 
-## Performance (v0.7.0)
-History metadata and binary file bytes use separate IndexedDB object stores. Existing v1 history is migrated atomically without changing file IDs or bytes. Listing and eviction read metadata only; file bytes are retrieved on selection. Base64 is retained for compatible browser extension messaging, not persistent payload storage. Private and current-picker files use in-memory Blobs. Initial listings render before automatic clipboard capture, unchanged tiles are reused, download icons are cached briefly, and thumbnail directory lookups share short-lived metadata. Explicit folder refreshes and attachments still revalidate local files. A database upgraded to v2 is not readable by the older v0.6.x extension.
+1. [Download the Chromium ZIP](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/zen-quickfiles-chromium.zip).
+2. Extract it into a permanent folder of your choice.
+3. Open your browser's extensions page (for example, `chrome://extensions` or `edge://extensions`).
+4. Enable Developer mode, choose **Load unpacked**, and select the extracted folder.
+5. Refresh open website tabs. Click a website's file upload button to open QuickFiles.
 
-## Privacy and limits
-Regular-window history stays in the extension's local IndexedDB; private picker history is held only in memory. Clipboard and imported files are capped at 16 MiB each, 12 entries and 64 MiB combined; old entries are evicted. Direct download attachment is capped at 32 MiB per file and 64 MiB per batch; larger files work via Browse. File paths are not sent to website scripts. Only a user-selected file is assigned to an upload input. Clipboard reads occur only when opening the picker or popup (default on, configurable), clicking Read clipboard, or pasting explicitly. No continuous background polling. Clear history deletes the extension's copies, not the source files. No background clipboard polling. Download access is optional and limited in implementation to browser download history; file URL permission itself is broad, so only grant it if desired.
+### Firefox
 
-## Build
-Requires Rust stable, the wasm32-unknown-unknown target, Node 22+ and Python 3.11+. No npm dependencies.
-```sh
+1. [Download the Firefox ZIP](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/zen-quickfiles-firefox.zip) and extract it.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Choose **Load Temporary Add-on** and select `manifest.json`.
+
+Firefox builds are unsigned and temporary; persistent installation and native automatic updates require Mozilla signing. Safari is not supported.
+
+> **Upgrading?** Keep the same unpacked directory, replace its files, reload the extension and refresh website tabs. Do not uninstall if you want to keep existing local history.
+
+## 🔄 Automatic updates
+
+**Windows / unpacked Chromium:** The optional [Windows updater](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/update_quickfiles.py) checks public GitHub releases and updates the same extension folder when supported Chromium browsers are closed. It needs Python 3.11+ and one explicit setup. No GitHub account, token, administrator privileges or browser-policy modifications are needed.
+
+Open PowerShell in the directory containing the downloaded updater and run:
+
+```powershell
+py -3 update_quickfiles.py --folder "C:\Path\To\Your\Extracted\QuickFiles" --install
+```
+
+Replace the example path with the exact existing unpacked extension folder. The updater installs a user-level scheduled task, checks every two hours, verifies the release SHA-256 checksum, and stages a replacement with rollback protection. Browsers are never force-closed. It preserves the folder path so browser-managed extension storage remains associated with the same unpacked extension. To disable the scheduled check:
+
+```powershell
+py -3 update_quickfiles.py --uninstall
+```
+
+**In the extension:** Settings → About and updates displays the installed version. Enable the optional GitHub update access once in the toolbar popup; future picker openings can check for updates (cached for six hours, no continuous polling). The version checker does not install executable code. Browser-store versions, if published, use the browser's native update mechanism. No store listing is claimed here.
+
+## 🧭 Using QuickFiles
+
+- **Attach:** Select one or more compatible files, then press **Attach**. For unsupported sites, use **Browse files** to open the native picker.
+- **Clipboard:** Copy a file or image, open the picker, or press `Ctrl+V`. Text is not stored. Clipboard access depends on browser support.
+- **Favorites:** Right-click a cached file or use Manage history to pin or unpin it.
+- **Folders:** Choose Manage folders to connect a read-only folder. Chromium may require **Allow access to file URLs** in extension details and **Enable download file access** in toolbar Settings. Custom locations may require manual connection.
+- **Settings:** Change appearance, page size, ordering, quick attach and automatic capture. Export or import appearance and behavior preferences only (no files, paths or website exclusions).
+- **Website preferences:** Disable QuickFiles from an in-page Settings dialog; re-enable all sites in toolbar Settings.
+
+### Search examples
+
+| Query | Finds |
+|---|---|
+| `logo` | Names containing logo |
+| `ext:png` | PNG files |
+| `type:image` | Image files |
+| `folder:Downloads` | Matching folder names or paths |
+| `size:>5mb` | Files larger than 5 MiB |
+| `ext:png size:<2mb` | PNG images under 2 MiB |
+| `after:2026-12-01` | Files dated December 1 onward |
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+F` | Focus search |
+| `↓` / arrow keys | Navigate tiles |
+| `Space` | Select a focused file |
+| `Enter` (in search) | Attach selected files |
+| `Alt+P` | Preview |
+| `Shift+F10` | File actions |
+| `Esc` | Close the current modal, then picker |
+
+## 🛡️ Privacy & limits
+
+QuickFiles has no analytics server and does not upload your file history. Actual attachments are delivered only to the website upload input you choose. Optional GitHub requests check public release metadata; no filename, clipboard or website data is included. Files remain local except when you deliberately attach or save them. Private clipboard history is temporary, auto-read is off by default in private pickers, and persistent history is not displayed there. Existing authorized local folders are shared with the OS; private mode cannot isolate those OS folders. Private update checks and persistent preference changes are disabled.
+
+| Resource | Limit |
+|---|---|
+| History / favorites | 12 files and 64 MiB each |
+| Cached file | 16 MiB |
+| Direct download / batch | 32 MiB per file / 64 MiB combined |
+| Folder listing | No fixed file-count limit; live depth and local index byte limits apply |
+| Recently used | 30 references |
+| Connected folders | 6 |
+
+Some restricted pages, closed shadow inputs, custom upload controls and browser file permissions require native Browse. Chromium regression tests are automated; Firefox runtime, private-window behavior and GPU-specific rendering need manual validation.
+
+## 🧰 Build from source
+
+Requires Rust stable, the `wasm32-unknown-unknown` target, Python 3.11+, and Node.js 22 for tests.
+
+```bash
 rustup target add wasm32-unknown-unknown
 cargo test
-node --test tests/core.test.cjs
 cargo build --release --target wasm32-unknown-unknown
 python3 build.py
+node --test tests/core.test.cjs
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
-Output: dist/chromium/, dist/firefox/ and corresponding ZIP files. Rust/WASM classifies file signatures (not full file validation), while JavaScript handles DOM and browser APIs. Rust is not required on the end user's machine. GitHub Actions builds both packages on each push. CI checks logic, packaging and representative Chromium upload interactions. Brave/Roblox and Firefox still need manual smoke testing. PNG icons are generated reproducibly during packaging.
 
-## UI design
-The picker uses local inline SVG icons (no icon fonts or remote assets), a 4 px spacing scale, theme tokens, responsive grid and container queries. Reference: [Google Chrome Modern Web Guidance — icons](https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/ui-atoms/icons.md) and [responsive design](https://github.com/GoogleChrome/modern-web-guidance/blob/main/skills/modern-web-guidance/guides/css/responsive-design.md). Browser regression checks cover icon dimensions, alignment, responsive overflow and existing upload behavior.
+The `dist/` directory contains both browser ZIPs and SHA256SUMS.txt. The [GitHub Actions workflow](https://github.com/zenmeowt/Zen-QuickFiles/actions) runs Chromium regressions before publishing a regular release.
 
-The header displays the same original PNG logo as the browser toolbar and extension manifest, with a matching vector fallback for websites that block embedded images. The build verifies the embedded PNG matches the packaged icon byte for byte.
+## 📚 More information
 
-## Connect a local Downloads folder
-With existing file URL permission, supported Chromium browsers can automatically connect an unambiguous conventional user Downloads folder inferred from completed regular-window download paths. The downloads API does not expose a guaranteed default path; no connection is made for ambiguous, custom, missing or inaccessible paths. Automatic connection is skipped in private windows and after manual disconnect. Otherwise choose Connect folder, then either use the browser's read-only folder picker or enter the actual local directory path in the extension settings. Chromium can block the default Downloads folder through the folder-picker API; Brave may disable that API. The optional local-path mode uses the browser's existing file URL permission, which is broader than the selected folder. It lists the top-level files of the explicitly configured path by parsing Chromium's directory index as data, never executing its scripts. Enable Allow access to file URLs in the extension details if required. Firefox lacks this backend and uses normal Browse when live access is unavailable. No folder upload, bulk import, or persistent copies. Existing obsolete imported snapshots are deleted from extension storage on upgrade; original files are never touched. Folder scans return metadata only, with depth-limited traversal for live handles and ten records returned per requested page. Visible image tiles may request local thumbnails (two concurrent, up to 8 MiB per source image). Actual attachment reads selected files only, with existing 32 MiB per-file and 64 MiB batch limits. Large files can still be listed and selected through the native picker. No background polling. Browser download history and clipboard remain independent. Real OS-folder permissions remain browser-dependent.
+[Changelog](CHANGELOG.md) · [Troubleshooting & support](SUPPORT.md) · [Release archive](https://github.com/zenmeowt/Zen-QuickFiles/releases) · [Report an issue](https://github.com/zenmeowt/Zen-QuickFiles/issues)
+
+<div align="center">
+
+**Zen QuickFiles** — less searching, more doing.
+
+</div>

@@ -1,5 +1,11 @@
 # Zen QuickFiles changelog
 
+## 1.1.0 — Smart Workflow
+- Manifest-derived version labels, optional public GitHub update checks and a Windows unpacked updater.
+- Grouped Settings, four accents, adjustable page sizes, section priority, preference backup and storage summaries.
+- Contextual file actions, cached-copy renaming, optional double-click attach, drag-and-drop and per-origin website exclusions.
+- Refreshed README and actual browser screenshots in releases.
+
 ## 1.0.0 — Stable milestone
 - Preserve the v0.9.3 UI, local-first storage and file-management workflows.
 - Add explicit download refresh, unique listing snapshot identities, and storage failure isolation.

@@ -89,6 +89,7 @@ async function cache(m) {
     // existing tile under the user's pointer or rewrite identical bytes.
     if(previous&&m.clipboard===true&&m.automatic===true)return previous;
     entry.favorite=previous?.favorite===true;
+    if(previous?.renamed){entry.name=previous.name;entry.renamed=true;}
     let sum=entry.favorite?0:entry.size,count=entry.favorite?0:1;const remove=[];
     for(const x of all.filter(x=>x.id!==id&&!x.favorite).sort((a,b)=>b.time-a.time)){
       if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}
@@ -102,13 +103,16 @@ async function cache(m) {
   });
 }
 // Favorite files have a separate bounded budget; unpinning applies normal eviction.
-async function manageHistory(id,action){
-  if(typeof id!=='string'||id.length>512||!['pin','unpin','delete'].includes(action))throw Error('Invalid history action');
+async function manageHistory(id,action,name){
+  if(typeof id!=='string'||id.length>512||!['pin','unpin','delete','rename'].includes(action))throw Error('Invalid history action');
+  const renamed=action==='rename'?C.validRename(name):null;
+  if(action==='rename'&&!renamed)throw Error('Enter a valid filename.');
   return serial(async()=>{
     const all=await query('readonly',s=>s.getAll()),entry=all.find(x=>x.id===id);
     if(!entry)throw Error('File is no longer in history.');
     const remove=[];
     if(action==='delete')remove.push(id);
+    else if(action==='rename'){entry.name=renamed;entry.renamed=true;}
     else if(action==='pin'){
       const pinned=all.filter(x=>x.favorite&&x.id!==id);
       if(pinned.length>=MAX_FAVORITES||pinned.reduce((sum,x)=>sum+x.size,entry.size)>MAX_TOTAL)throw Error('Favorites limit: 12 files or 64 MB.');
@@ -260,7 +264,7 @@ async function previewIndex(url,privateMode){
 api.runtime.onInstalled.addListener(()=>{if(!api.extension?.inIncognitoContext)globalThis.QFFolder?.cleanup().catch(()=>{});});
 // Metadata snapshots are scoped to a picker, tab/frame and private mode.
 // Full metadata is needed for global sort/search; only requested pages cross IPC.
-const listings=new Map(), LIST_TTL=180000, MAX_LISTINGS=12, LIST_PAGE=10;
+const listings=new Map(), LIST_TTL=180000, MAX_LISTINGS=12;
 // A worker restart must never accidentally reuse a former snapshot identity.
 function listingKey(m,scope,source){
   if(typeof m.session!=='string'||!/^[a-f0-9]{32}$/.test(m.session))throw Error('Invalid picker session');
@@ -320,19 +324,40 @@ async function filePage(m,privateMode,scope,source){
     if(recentMap)found.sort((a,b)=>recentMap.get(b.id)-recentMap.get(a.id));
     entry.filterKey=filterKey;entry.matches=found;
   }
-  const matches=entry.matches,total=matches.length,rows=matches.slice(m.offset,m.offset+LIST_PAGE);
+  const matches=entry.matches,total=matches.length,rows=matches.slice(m.offset,m.offset+C.normalizePrefs({pageSize:m.pageSize}).pageSize);
   const files=source==='download'?await Promise.all(rows.map(async x=>({...x,thumb:m.previews===false?null:await downloadIcon(x,privateMode)}))):rows;
   if(entry.cancelled)throw Error('File listing cancelled.');
   touchListing(key,entry);
   const {files:all,...status}=result;
   return {...status,files,total,snapshot:entry.id};
 }
-async function handle(m,privateMode=false,scope='') {
+// Only the public release version is fetched, not user filenames or browsing data.
+let updateInFlight;
+async function checkUpdate(force=false){
+  if(!await api.permissions.contains({origins:['https://api.github.com/*']}))return {status:'permission'};
+  if(updateInFlight)return updateInFlight;
+  const current=api.runtime.getManifest().version;
+  const {qfUpdate}=await api.storage.local.get('qfUpdate');
+  if(!force&&qfUpdate&&Date.now()-qfUpdate.checked<6*3600000)return {status:C.newerVersion(qfUpdate.version,current)?'available':'current',version:qfUpdate.version};
+  updateInFlight=(async()=>{
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+    try{
+      const response=await fetch('https://api.github.com/repos/zenmeowt/Zen-QuickFiles/releases/latest',{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store'});
+      if(!response.ok)throw Error('GitHub update check unavailable.');
+      const release=await response.json(),version=String(release.tag_name||'').replace(/^v/,'');
+      if(!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)||release.draft||release.prerelease)throw Error('Invalid release version.');
+      await api.storage.local.set({qfUpdate:{version,checked:Date.now()}});
+      return {status:C.newerVersion(version,current)?'available':'current',version};
+    }finally{clearTimeout(timer);}
+  })().finally(()=>{updateInFlight=null;});
+  return updateInFlight;
+}
+async function handle(m,privateMode=false,scope='',sender=null) {
   // Private clipboard files and preferences live only inside the current picker.
   // Never send private history operations to the persistent database.
   if(privateMode){
     if(m?.op==='list')return {files:[],downloads:m.historyOnly===true?[]:await downloads(true).catch(()=>[]),auto:false};
-    if(['cache','cached','clear','auto','folder-config','history-manage','remember','recent-clear'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
+    if(['cache','cached','clear','auto','folder-config','history-manage','remember','recent-clear','site-disable','sites-reset','update-check','open-releases'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
   }
   switch(m?.op){
     case 'download-page': return filePage(m,privateMode,scope,'download');
@@ -365,7 +390,21 @@ async function handle(m,privateMode=false,scope='') {
     }
     case 'cache': return cache(m);
     case 'cached': return cached(m.id);
-    case 'history-manage': return manageHistory(m.id,m.action);
+    case 'history-manage': return manageHistory(m.id,m.action,m.name);
+    case 'site-disable': {
+      const origin=C.siteOrigin(sender?.url);
+      if(!origin||!sender?.tab)throw Error('Website preference requires a website picker.');
+      return serial(async()=>{
+        const sites=C.disabledSites((await api.storage.local.get('qfDisabledSites')).qfDisabledSites);
+        if(!sites.includes(origin)&&sites.length>=100)throw Error('Website preference limit reached.');
+        await api.storage.local.set({qfDisabledSites:[...new Set([...sites,origin])]});return true;
+      });
+    }
+    case 'sites-reset':
+      if(sender?.url!==api.runtime.getURL('popup.html'))throw Error('Use toolbar Settings.');
+      await serial(()=>api.storage.local.set({qfDisabledSites:[]}));return true;
+    case 'update-check': return checkUpdate(m.force===true);
+    case 'open-releases': await api.tabs.create({url:'https://github.com/zenmeowt/Zen-QuickFiles/releases'});return true;
     case 'remember': return remember(m.items);
     case 'recent-clear': return serial(()=>api.storage.local.set({qfRecent:[]}));
     case 'clear': return serial(async()=>{
@@ -388,6 +427,6 @@ api.runtime.onMessage.addListener((m,sender,reply)=>{
   const privateMode=api.extension?.inIncognitoContext===true||sender.tab?.incognito===true||
     (!sender.tab&&sender.url===api.runtime.getURL('popup.html')&&m?.privateMode===true);
   const scope=JSON.stringify([privateMode,sender.tab?.id??null,sender.frameId??null,sender.documentId??sender.url??null]);
-  handle(m,privateMode,scope).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
+  handle(m,privateMode,scope,sender).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
   return true;
 });

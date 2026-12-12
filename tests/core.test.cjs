@@ -34,8 +34,8 @@ test('WASM exports match header packing if compiled',async t=>{
 });
 
 test('appearance preferences normalize safely and preserve valid settings',()=>{
- assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false,density:'comfortable',glass:true});
- assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true,density:'comfortable',glass:true});
+ assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false,density:'comfortable',glass:true,pageSize:10,quickAttach:false,accent:'violet',sectionOrder:'default',checkUpdates:true});
+ assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true,density:'comfortable',glass:true,pageSize:10,quickAttach:false,accent:'violet',sectionOrder:'default',checkUpdates:true});
  assert.equal(C.normalizePrefs({density:'compact',glass:false}).density,'compact');
  assert.equal(C.normalizePrefs({density:'compact',glass:false}).glass,false);
  assert.equal(C.normalizePrefs({gridSize:999}).gridSize,200);
@@ -172,4 +172,15 @@ test('download read rejects missing or changed files before returning bytes',asy
  assert.equal((await send()).value.data,'YWJj');
  record={...record,fileSize:4};assert.match((await send()).error,/size changed/);
  record={...record,exists:false};assert.match((await send()).error,/missing/);
+});
+
+test('workflow preferences and release versions are validated',()=>{
+ assert.equal(C.normalizePrefs({pageSize:50,quickAttach:true,accent:'teal'}).pageSize,50);
+ assert.equal(C.normalizePrefs({pageSize:1000}).pageSize,10);
+ assert.equal(C.validRename('../unsafe.txt'),null);
+ assert.equal(C.validRename('New name.png'),'New name.png');
+ assert.equal(C.newerVersion('1.10.0','1.9.0'),true);
+ assert.equal(C.newerVersion('1.1.0-beta','1.0.0'),false);
+ assert.equal(C.newerVersion('1.0.0','1.0.0'),false);
+ assert.deepEqual(C.disabledSites(['https://example.com','https://example.com/path','javascript:alert(1)']),['https://example.com']);
 });

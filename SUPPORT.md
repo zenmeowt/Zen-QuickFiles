@@ -17,3 +17,6 @@ To verify an archive, compare its SHA-256 hash with SHA256SUMS.txt from the same
 Automated validation covers representative Chromium upload flows, storage migration, metadata pagination, file management, keyboard navigation, previews, viewport geometry and package integrity. Before distributing to a new environment, manually check normal and private windows, local file access, native fallback, site-specific upload controls, operating system folder permissions and window maximization/restoration. Firefox runtime behavior and signing are not covered by the Chromium regression suite.
 
 When reporting an issue, include extension version, browser version, OS, operation and error text. Do not include private files, clipboard contents or local paths unless you intentionally choose to share them.
+
+## Automatic updates
+See the README for the optional Windows Python updater and one-time scheduled task setup. It only updates a selected unpacked Chromium folder while browsers are closed. The release checksum detects corruption; it is not an independent code signature. Store installation and Firefox signing are separate distribution steps.

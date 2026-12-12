@@ -18,7 +18,7 @@ base = {
     "version": tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"],
     "description": "Clipboard-first recent file picker. Local only.",
     "permissions": ["downloads", "clipboardRead", "storage"],
-    "optional_host_permissions": ["file:///*"],
+    "optional_host_permissions": ["file:///*", "https://api.github.com/*"],
     "icons": {str(n): f"icons/icon-{n}.png" for n in (16, 32, 48, 128)},
     "action": {"default_popup": "popup.html", "default_title": "Zen QuickFiles",
                "default_icon": {str(n): f"icons/icon-{n}.png" for n in (16, 32, 48, 128)}},
@@ -81,7 +81,7 @@ for browser in ("chromium", "firefox"):
         references += [background["service_worker"]] if "service_worker" in background else background["scripts"]
         assert set(references) <= set(z.namelist()), "Manifest references missing files"
         assert set(packaged["permissions"]) == ({"downloads", "clipboardRead", "storage", "offscreen"} if browser == "chromium" else {"downloads", "clipboardRead", "storage"}), "Unexpected permission change"
-        assert packaged["optional_host_permissions"] == ["file:///*"]
+        assert packaged["optional_host_permissions"] == ["file:///*", "https://api.github.com/*"]
         assert not any(p.startswith("/") or ".." in Path(p).parts for p in z.namelist()), "Unsafe archive path"
         assert len(z.namelist()) == len(set(z.namelist()))
         assert ("data:image/png;base64," + base64.b64encode(z.read("icons/icon-128.png")).decode("ascii")).encode("ascii") in z.read("panel.js"), "Header logo must match the packaged PNG"

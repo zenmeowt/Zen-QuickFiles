@@ -3,7 +3,13 @@
  * The closed shadow's controls are invoked directly; no synthetic page clicks. */
 (() => {
   'use strict';
-  let current=null,bypass=false,lastTrigger=null;
+  let current=null,bypass=false,lastTrigger=null,siteDisabled=false;
+  const api=globalThis.browser||chrome,origin=QFCore.siteOrigin(location.href);
+  if(origin&&api.extension?.inIncognitoContext!==true){
+    const apply=value=>{siteDisabled=QFCore.disabledSites(value).includes(origin);};
+    api.storage.local.get('qfDisabledSites').then(x=>apply(x.qfDisabledSites)).catch(()=>{});
+    api.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.qfDisabledSites)apply(changes.qfDisabledSites.newValue);});
+  }
   const nativeClick=HTMLElement.prototype.click,nativePicker=HTMLInputElement.prototype.showPicker;
   const dialogSelector='dialog,[role="dialog"],[aria-modal="true"]';
   const eligible=t=>t instanceof HTMLInputElement&&t.type==='file'&&t.isConnected&&!t.disabled&&
@@ -33,7 +39,7 @@
     return null;
   }
   function open(target){
-    if(bypass||!eligible(target)||!document.documentElement)return false;
+    if(bypass||siteDisabled||!eligible(target)||!document.documentElement)return false;
     if(current?.host.isConnected)return current.original===target||resolve(current)===target;
     if(current)close(current,false);
     const trigger=lastTrigger&&Date.now()-lastTrigger.time<1500?lastTrigger.element:null;
@@ -86,13 +92,16 @@
     if(!inside(e,s)&&!lostFocus)return;
     e.stopImmediatePropagation();
     if(e.type==='click'&&e.isTrusted)s.ui?.activate(e);
+    else if(e.type==='contextmenu'&&e.isTrusted)s.ui?.context(e);
+    else if(e.type==='dblclick'&&e.isTrusted)s.ui?.doubleClick(e);
+    else if(['dragenter','dragover','drop'].includes(e.type)&&e.isTrusted)s.ui?.drop(e);
     else if(e.type==='keydown'&&e.isTrusted){if(!s.ui?.keydown(e)&&e.key==='Escape'){e.preventDefault();close(s);}}
     else if(e.type==='paste'&&e.isTrusted)s.ui?.paste(e);
     else if(e.type==='input'&&e.isTrusted)s.ui?.input(e);
   };
   for(const type of ['pointerdown','pointerup','pointermove','pointerover','pointerout','mousedown','mouseup',
     'mousemove','click','dblclick','auxclick','contextmenu','touchstart','touchend','touchmove',
-    'focus','blur','focusin','focusout','keydown','keyup','paste','input','wheel']){
+    'focus','blur','focusin','focusout','keydown','keyup','paste','input','wheel','dragenter','dragover','drop']){
     window.addEventListener(type,shield,{capture:true,passive:false});
   }
   window.addEventListener('pointerdown',e=>{
