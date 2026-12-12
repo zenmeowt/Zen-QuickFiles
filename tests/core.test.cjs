@@ -135,3 +135,25 @@ test('local directory index does not truncate at 250 files',()=>{
  assert.equal(result.files.length,350);assert.equal(result.limited,false);
  assert.ok(result.files.some(x=>x.name==='file-0.txt'));
 });
+
+test('download pages extend beyond old 35-file cap and preserve private scope',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+ let listener,icons=0,queryLimit;
+ const records=Array.from({length:80},(_,i)=>({id:i+1,incognito:true,state:'complete',exists:true,filename:'download-'+String(i).padStart(2,'0')+'.txt',fileSize:1,endTime:'2026-01-01T00:00:00Z'}));
+ records.push({id:999,incognito:false,state:'complete',filename:'normal.txt'});
+ const api={runtime:{id:'test',getURL:p=>'extension://test/'+p,onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}},
+ downloads:{search:async q=>{queryLimit=q.limit;return records;},getFileIcon:async()=>{icons++;return null;}},extension:{inIncognitoContext:false}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),{QFCore:C,chrome:api,console,setTimeout:()=>1,clearTimeout:()=>{}});
+ const sender={id:'test',tab:{id:1,incognito:true},frameId:0};
+ const args={session:'a'.repeat(32),sort:'name',offset:0};
+ const send=(op,fields={},who=sender)=>new Promise(resolve=>listener({op,...args,...fields},who,resolve));
+ const first=(await send('download-page')).value;
+ assert.equal(queryLimit,0);assert.equal(first.total,80);assert.equal(first.files.length,10);assert.equal(icons,10);
+ const later=(await send('download-page',{offset:60,snapshot:first.snapshot})).value;
+ assert.equal(later.files[0].name,'download-60.txt');assert.equal(later.files.length,10);assert.equal(icons,20);
+ const search=(await send('download-page',{query:'download-79'})).value;
+ assert.equal(search.total,1);assert.equal(search.files[0].id,80);
+ const foreign=(await send('download-page',{offset:10,snapshot:first.snapshot},{...sender,tab:{id:2,incognito:true}})).value;
+ assert.equal(foreign.restart,true);
+ await send('listing-close');assert.equal((await send('download-page',{offset:10,snapshot:first.snapshot})).value.restart,true);
+});

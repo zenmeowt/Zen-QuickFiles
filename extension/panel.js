@@ -178,7 +178,7 @@
       }catch(e){
         if(disposed||seq!==page.seq)return;
         page.error=e.message||'Unable to load files.';
-        if(key==='folder-file'){folder={...folder,status:'error',error:page.error};paintFolder();}
+        if(key==='folder-file'&&!page.files.length){folder={...folder,status:'error',error:page.error};paintFolder();}
       }finally{
         if(!disposed&&seq===page.seq&&root.host.isConnected){page.loading=false;render(key);syncSelection();}
       }
@@ -192,7 +192,7 @@
       const summary=el('span','page-summary');summary.setAttribute('aria-live','polite');
       const more=button('Show 10 more',async()=>{
         const page=remote.get(key),previous=page?page.files.length:visibleLimits.get(key)||PAGE_SIZE;
-        if(page)await loadRemote(key,{append:true});
+        if(page)await loadRemote(key,{append:page.files.length>0});
         else{visibleLimits.set(key,previous+PAGE_SIZE);render(key);}
         if(more.hidden)grid.querySelectorAll('.tile')[previous]?.focus({preventScroll:true});
       },'small show-more');
@@ -209,12 +209,13 @@
     }
     function paintPager(key){
       const page=pagers.get(key),remaining=page.total-page.shown;
-      page.pager.hidden=collapsed.has(key)||page.total<=PAGE_SIZE;
-      page.summary.textContent=page.shown+' of '+page.total+' files';
+      const error=remote.get(key)?.error;
+      page.pager.hidden=collapsed.has(key)||(page.total<=PAGE_SIZE&&!error);
+      page.summary.textContent=error||page.shown+' of '+page.total+' files';
       const loading=remote.get(key)?.loading===true;
-      page.more.hidden=remaining<=0;
+      page.more.hidden=remaining<=0&&!error;
       page.more.disabled=loading;
-      page.more.textContent=loading?'Loading…':'Show '+Math.min(PAGE_SIZE,Math.max(0,remaining))+' more';
+      page.more.textContent=loading?'Loading…':error?'Retry':'Show '+Math.min(PAGE_SIZE,Math.max(0,remaining))+' more';
       page.less.hidden=page.shown<=PAGE_SIZE;
     }
     function paintSection(heading,grid,key){
@@ -322,7 +323,7 @@
     function changePrefs(patch){
       const before=prefs;prefs=C.normalizePrefs({...prefs,...patch});paintSettings();
       if(before.sort!==prefs.sort||before.hideIncompatible!==prefs.hideIncompatible)render();
-      if(before.previews!==prefs.previews){render(true);}
+      if(before.previews!==prefs.previews){render(true);if(remoteReady){resetRemote('download');void loadRemote('download');}}
       if(privateMode)return;
       const snapshot={...prefs};
       // Serialize preference writes; a rapid slider drag cannot overwrite newer values.
@@ -394,7 +395,7 @@
         if(id&&prefs.previews)previewQueue.set(id,entry.target);
       }
       pumpPreviews();
-    },{root:body,rootMargin:'0px'}):null;
+    },{root:scrollMain,rootMargin:'0px'}):null;
     function tile(item,source){
       const compatible=!target||C.accept(item.name,item.type,target.accept);
       const b=button('',()=>choose(item,source),'tile');b.setAttribute('aria-label',item.name);
