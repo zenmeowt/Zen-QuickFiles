@@ -260,3 +260,16 @@ test('metadata index preserves exact-first and typed search across a large libra
    assert.deepEqual(C.searchItems(files,query,index).map(x=>x.id),C.searchItems(files,query).map(x=>x.id));
  }
 });
+
+test('image preparation validates crop, rotation, aspect ratio and resource bounds',()=>{
+ const p=C.imagePlan(640,480,{x:10,y:20,w:300,h:200,rotate:90,width:100,format:'image/webp',quality:.75,maxBytes:2048});
+ assert.deepEqual(p,{x:10,y:20,w:300,h:200,rotate:90,width:100,height:150,format:'image/webp',quality:.75,maxBytes:2048});
+ assert.throws(()=>C.imagePlan(640,480,{x:639,w:2}),/crop width/);
+ assert.throws(()=>C.imagePlan(640,480,{rotate:45}),/Rotation/);
+ assert.throws(()=>C.imagePlan(8192,8192),/megapixels/);
+ assert.throws(()=>C.imagePlan(640,480,{width:8192,height:8192}),/megapixels/);
+ assert.throws(()=>C.imagePlan(640,480,{quality:NaN}),/Quality/);
+ assert.equal(C.copyName('photo.png','image/jpeg'),'photo-edited.jpg');
+ assert.deepEqual(C.batchNames([{name:'a.PNG'},{name:'b.txt'},{name:'README'}],'Upload',7),['Upload-007.PNG','Upload-008.txt','Upload-009']);
+ assert.throws(()=>C.batchNames([{name:'a.png'}],'../bad'),/prefix/);
+});

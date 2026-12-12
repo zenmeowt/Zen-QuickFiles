@@ -254,6 +254,47 @@
     if(/^(pdf|docx?|xlsx?|pptx?|txt|csv|rtf|odt|ods|md)$/.test(ext)||type.startsWith('text/')||type==='application/pdf')return 'document';
     return 'other';
   }
+  const IMAGE_LIMIT=16*1024*1024;
+  const IMAGE_PIXELS=16*1024*1024;
+  const IMAGE_FORMATS=Object.freeze({'image/png':'png','image/jpeg':'jpg','image/webp':'webp'});
+  function imagePlan(width,height,options={}){
+    const integer=(value,min,max,label)=>{
+      if(!Number.isSafeInteger(value)||value<min||value>max)throw Error('Invalid '+label+'.');
+      return value;
+    };
+    integer(width,1,16384,'image width');integer(height,1,16384,'image height');
+    if(width*height>IMAGE_PIXELS)throw Error('Image exceeds 16 megapixels.');
+    const x=integer(options.x??0,0,width-1,'crop X'),y=integer(options.y??0,0,height-1,'crop Y');
+    const w=integer(options.w??width-x,1,width-x,'crop width'),h=integer(options.h??height-y,1,height-y,'crop height');
+    const rotate=integer(options.rotate??0,0,270,'rotation');
+    if(![0,90,180,270].includes(rotate))throw Error('Rotation must be 0, 90, 180 or 270 degrees.');
+    const sideways=rotate===90||rotate===270, naturalWidth=sideways?h:w,naturalHeight=sideways?w:h;
+    const outWidth=integer(options.width??naturalWidth,1,8192,'output width');
+    const outHeight=integer(options.height??Math.max(1,Math.round(naturalHeight*outWidth/naturalWidth)),1,8192,'output height');
+    if(outWidth*outHeight>IMAGE_PIXELS)throw Error('Output exceeds 16 megapixels.');
+    const format=Object.hasOwn(IMAGE_FORMATS,options.format)?options.format:'image/png';
+    const quality=options.quality??0.85;
+    if(typeof quality!=='number'||!Number.isFinite(quality)||quality<0.1||quality>1)throw Error('Quality must be 10–100%.');
+    const maxBytes=integer(options.maxBytes??IMAGE_LIMIT,1,IMAGE_LIMIT,'target size');
+    return {x,y,w,h,rotate,width:outWidth,height:outHeight,format,quality,maxBytes};
+  }
+  function copyName(filename,format=null){
+    const original=name(filename),dot=original.lastIndexOf('.');
+    const stem=dot>0?original.slice(0,dot):original;
+    const extension=format?IMAGE_FORMATS[format]:dot>0?original.slice(dot+1):'';
+    const suffix='-edited'+(extension?'.'+extension:'');
+    return validRename(stem.slice(0,Math.max(1,255-suffix.length))+suffix)||'edited.'+(extension||'file');
+  }
+  function batchNames(items,prefix,start=1){
+    if(!Array.isArray(items)||!items.length||items.length>50||!Number.isInteger(start)||start<1||start>9999)throw Error('Invalid batch.');
+    if(typeof prefix!=='string'||!validRename(prefix)||prefix.length>180)throw Error('Enter a valid prefix of up to 180 characters.');
+    return items.map((item,i)=>{
+      const original=name(item.name),dot=original.lastIndexOf('.'),extension=dot>0?original.slice(dot):'';
+      const renamed=validRename(prefix.trim()+'-'+String(start+i).padStart(3,'0')+extension);
+      if(!renamed)throw Error('A generated filename is invalid.');
+      return renamed;
+    });
+  }
   function validRename(value){
     if(typeof value!=='string')return null;
     const n=value.trim();
@@ -285,5 +326,5 @@
     }
     return {files:within,children:[...children].sort((a,b)=>collator.compare(a,b))};
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup,normalizeTheme,normalizeShortcuts,shortcutMatches,sectionKeys,normalizePresets,themePalette,SHORTCUTS,metadataIndex,virtualWindow};
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup,normalizeTheme,normalizeShortcuts,shortcutMatches,sectionKeys,normalizePresets,themePalette,SHORTCUTS,metadataIndex,virtualWindow,imagePlan,copyName,batchNames,IMAGE_LIMIT,IMAGE_PIXELS,IMAGE_FORMATS};
 })();

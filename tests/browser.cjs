@@ -303,6 +303,57 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1);
   console.log('PASS: automatic image clipboard capture, history, multiple selected images, OK confirmation, file bytes, single-file restriction');
+  // Real canvas transformation + upload-copy rename, leaving original cache bytes unchanged.
+  await page.locator('#custom').click();await waitNodes(cached,2);
+  await clickControl('data-qf-filter','image');
+  await clickControl('data-qf-file-tools');await clickControl('data-qf-select-all');
+  await waitNodes(n=>attr(n,'data-qf-edit-selected')!==undefined,2);
+  await clickControl('data-qf-compare');
+  await waitNodes(n=>attr(n,'data-qf-compare-result')!==undefined);
+  for(let i=0;i<80;i++){
+    const text=await geometry(await panelNode(),String(function(){return this.querySelector('[data-qf-compare-result]')?.textContent;}));
+    if(text?.includes('SHA-256')){assert.match(text,/Different file contents/);break;}
+    if(i===79)throw Error('Comparison failed: '+text);await page.waitForTimeout(100);
+  }
+  await clickControl('data-qf-tools-close');
+  await clickControl('data-qf-file-tools');
+  await clickControl('data-qf-invert');
+  const inverted=await geometry(await panelNode(),String(function(){return this.querySelector('[data-qf-confirm]').disabled;}));
+  assert.equal(inverted,true,'Invert did not clear selected image entries');
+  await clickControl('data-qf-select-all');
+  await clickControl('data-qf-edit-selected');
+  async function imageField(key,value){
+    await clickControl('data-qf-image-field',key);await page.keyboard.press('Control+a');await page.keyboard.type(String(value));
+  }
+  await imageField('w',6);await imageField('h',4);await imageField('rotate',90);await imageField('width',2);
+  await clickControl('data-qf-image-format','image/jpeg');
+  await clickControl('data-qf-image-generate');
+  await waitNodes(n=>attr(n,'data-qf-image-use')!==undefined&&attr(n,'disabled')===undefined);
+  const generated=await geometry(await panelNode(),String(function(){return this.querySelector('[data-qf-image-result]').textContent;}));
+  assert.match(generated,/2 × 3 px/);
+  await clickControl('data-qf-image-use');
+  await waitNodes(n=>attr(n,'data-qf-prepared')!==undefined);
+  await clickControl('data-qf-file-tools');
+  await clickControl('data-qf-batch-prefix');await page.keyboard.type('Prepared');
+  await clickControl('data-qf-batch-rename');
+  const preparedNames=await geometry(await panelNode(),String(function(){return [...this.querySelectorAll('[data-qf-prepared-list] .filename')].map(x=>x.textContent);}));
+  assert.deepEqual(preparedNames,['Prepared-001.jpg','Prepared-002.png']);
+  await clickControl('data-qf-tools-close');
+  await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
+  const prepared=await page.locator('#hidden').evaluate(async n=>Promise.all([...n.files].map(async f=>{
+    const bitmap=await createImageBitmap(f);
+    try{return {name:f.name,type:f.type,width:bitmap.width,height:bitmap.height,bytes:[...new Uint8Array(await f.arrayBuffer())]};}finally{bitmap.close();}
+  })));
+  assert.equal(prepared.length,2);
+  assert.equal(prepared[0].name,'Prepared-001.jpg');assert.equal(prepared[0].type,'image/jpeg');
+  assert.equal(prepared[0].width,2);assert.equal(prepared[0].height,3);
+  assert.deepEqual(prepared[0].bytes.slice(0,2),[255,216]);
+  assert.equal(prepared[1].name,'Prepared-002.png');assert.equal(prepared[1].type,'image/png');
+  assert.ok(contents.some(f=>JSON.stringify(f.bytes)===JSON.stringify(prepared[1].bytes)));
+  await page.locator('#custom').click();await waitNodes(cached,2);
+  assert.equal((await pickerNodes(n=>cached(n)&&String(attr(n,'aria-label')).startsWith('Prepared-'))).length,0,'Upload copy rename persisted to original history');
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: local image crop/rotate/resize/JPEG conversion, exact attached bytes, comparison, bulk selection and non-destructive batch rename');
   // Missing original field: keep the picker open and refuse to redirect to #direct.
   await page.locator('#custom').click();await waitNodes(cached,2);
   await clickNode((await waitNodes(cached,2))[0]);

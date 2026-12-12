@@ -43,6 +43,7 @@ A fast, local-first file picker for your browser. Find clipboard images, favorit
 | 🎛️ | Upload presets | Save and restore search filters, sort order, view, page size and folder scope without attaching files. |
 | 🗂️ | Collections | Automatic categories, named favorite groups and bulk management. |
 | 🔎 | Rich previews | Images, bounded plain text and supported audio/video; file metadata for other formats. |
+| 🛠️ | File preparation | Edit, convert, compress and batch-rename upload copies; compare files and select compatible files in bulk. |
 
 ## 🚀 Quick start
 
@@ -103,6 +104,19 @@ Rollback disables the scheduled task to avoid immediately reinstalling the newer
 - **Folders:** Choose Manage folders to connect a read-only folder. Chromium may require **Allow access to file URLs** in extension details and **Enable download file access** in toolbar Settings. Custom locations may require manual connection.
 - **Settings:** Change appearance, page size, ordering, quick attach and automatic capture. Export or import appearance and behavior preferences only (no files, paths or website exclusions).
 - **Website preferences:** Disable QuickFiles from an in-page Settings dialog; re-enable all sites in toolbar Settings.
+
+### Prepare files before uploading
+
+1. Select an image, open **File tools**, then **Edit image** (or right-click an image and choose **Edit image copy**).
+2. Enter crop coordinates in source pixels, rotation (0/90/180/270 degrees), output dimensions, format, quality, and target size in KiB. Zero output width uses the rotated crop width; zero height preserves its aspect ratio.
+3. Choose **Generate preview** and review the original and generated image, resulting dimensions and size.
+4. Choose **Use generated copy** to stage it for the current upload, then Attach when ready. In the toolbar picker, **Save copy to history** is an explicit separate action.
+
+PNG preserves transparency; JPEG composites onto white. PNG, JPEG, WebP, BMP and AVIF input decoding depends on browser support. Output is static PNG, JPEG or WebP. Animation and original metadata are not preserved. Inputs and outputs are limited to 16 MiB and decoded images to 16 megapixels; output dimensions are limited to 8192 pixels per side. If the target size cannot be reached at the requested dimensions and supported quality levels, the editor asks you to reduce dimensions or change format instead of silently changing the crop.
+
+**File tools** also offers select all/invert for revealed compatible files, a review of selected copies, batch rename using a prefix and starting number, and side-by-side comparison for two selected files (up to 8 MiB each). Shift-click adds a range within the same revealed section. Select all and invert apply only to revealed files in expanded sections, not every indexed file. Prepared copies and upload names are temporary; removing a selection or closing the picker discards them. Original files and cached filenames are never overwritten by these upload tools.
+
+In Manage mode, select pinned history files and choose **Collection** to assign a common named collection or remove the assignment.
 
 ### Built for large libraries
 

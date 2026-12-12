@@ -1,5 +1,14 @@
 # Zen QuickFiles changelog
 
+## 1.5.0 — Advanced File Tools
+- Local non-destructive image preparation: pixel crop, quarter-turn rotation, resize, PNG/JPEG/WebP conversion, quality and output size controls.
+- Review original and generated image previews, dimensions and encoded file size before choosing a temporary upload copy; toolbar picker can explicitly save a copy to history.
+- Batch rename selected upload copies with an indexed filename prefix, preserving extensions.
+- Compare two selected files with side-by-side image previews when supported and exact SHA-256 content verification.
+- Select all revealed compatible files, invert revealed selection and Shift-click ranges; existing 50-file/64 MiB upload limits still apply.
+- Batch assign pinned files to named collections, or remove collection assignments.
+- Original source files remain unchanged. No additional permissions, dependencies or storage migration. Existing MIT licensing and GitHub distribution are retained.
+
 ## 1.4.0 — Performance & Optimization II
 - Session-scoped metadata indexes and reusable sorted views; bounded exact/fuzzy query cache, with typed filters preserved.
 - Virtualized rows once an expanded file section exceeds 80 entries. Existing page sizes, Show more/less, selected files, keyboard navigation and search remain available.

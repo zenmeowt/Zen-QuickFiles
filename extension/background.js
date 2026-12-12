@@ -137,13 +137,18 @@ async function manageHistory(id,action,name){
   });
 }
 // Bulk actions are atomic and never silently evict unrelated files.
-async function bulkHistory(ids,action){
-  if(!Array.isArray(ids)||!ids.length||ids.length>24||ids.some(id=>typeof id!=='string'||id.length>512)||!['pin','unpin','delete'].includes(action))throw Error('Invalid bulk history action.');
+async function bulkHistory(ids,action,name){
+  if(!Array.isArray(ids)||!ids.length||ids.length>24||ids.some(id=>typeof id!=='string'||id.length>512)||!['pin','unpin','delete','group'].includes(action))throw Error('Invalid bulk history action.');
+  const group=action==='group'?C.validGroup(name):null;
+  if(action==='group'&&group===null)throw Error('Collection names must be 48 characters or fewer.');
   const keys=new Set(ids);
   return serial(async()=>{
     const all=await query('readonly',s=>s.getAll()),selected=all.filter(x=>keys.has(x.id));
     if(selected.length!==keys.size)throw Error('Some selected files are no longer in history.');
-    if(action!=='delete'){
+    if(action==='group'){
+      if(selected.some(item=>!item.favorite))throw Error('Pin all selected files before assigning a collection.');
+      for(const item of selected)item.group=group;
+    }else if(action!=='delete'){
       for(const item of selected){item.favorite=action==='pin';if(!item.favorite)delete item.group;}
       for(const favorite of [true,false]){
         const group=all.filter(x=>!!x.favorite===favorite);
@@ -472,7 +477,7 @@ async function handle(m,privateMode=false,scope='',sender=null) {
     case 'cache': return cache(m);
     case 'cached': return cached(m.id);
     case 'history-manage': return manageHistory(m.id,m.action,m.name);
-    case 'history-bulk': return bulkHistory(m.ids,m.action);
+    case 'history-bulk': return bulkHistory(m.ids,m.action,m.name);
     case 'site-disable': {
       const origin=C.siteOrigin(sender?.url);
       if(!origin||!sender?.tab)throw Error('Website preference requires a website picker.');

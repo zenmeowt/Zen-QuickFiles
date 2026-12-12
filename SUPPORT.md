@@ -26,3 +26,6 @@ If a custom theme is difficult to read, disable it in Settings or use Reset disp
 
 ## Large libraries
 When more than 80 files are revealed, the picker mounts only nearby rows. The page counter counts revealed files rather than DOM nodes. Search still covers all available metadata. A snapshot can expire or be evicted under memory pressure; reopen or refresh to rebuild it. No permanent file index is stored.
+
+## Advanced file tools
+The editor produces temporary copies, not in-place edits. It supports static raster image output, not animated conversion, PDF editing or arbitrary file conversion. For compression, lower the target size and use JPEG/WebP or reduce dimensions; PNG quality is lossless and does not respond to the quality field. File comparison is limited to 8 MiB per file. Bulk selection covers revealed compatible files and preserves existing upload limits. Some browser codecs may be unavailable. Original files remain unchanged.
