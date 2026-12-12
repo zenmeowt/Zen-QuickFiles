@@ -114,6 +114,10 @@
     const folderManage=button('Connect folder',async()=>{try{await request('folder-config');status.textContent='Choose your folder in the new tab, then return and refresh.';}catch(e){status.textContent=e.message;}},'small');
     folderManage.setAttribute('data-qf-folder-manage','');folderManage.prepend(icon('folder'));
     const folderRefresh=button('Refresh',()=>refreshFolder(),'small');folderRefresh.setAttribute('data-qf-folder-refresh','');
+    const downloadRefresh=button('Refresh',()=>refreshDownloads(),'small ghost');
+    downloadRefresh.setAttribute('data-qf-download-refresh','');downloadRefresh.setAttribute('aria-label','Refresh downloads');
+    downloadRefresh.title='Refresh recent downloads';
+    const downloadActions=el('div','section-actions');downloadActions.append(downloadRefresh);downTitle.append(downloadActions);
     folderTools.append(folderNote,folderManage,folderRefresh);
     const body=el('div','body');
     const favoriteTitle=el('h2','','Favorites'),favoriteGrid=el('div','grid');
@@ -166,7 +170,10 @@
           recentOnly,accept:prefs.hideIncompatible&&target?target.accept:'',previews:prefs.previews
         });
         if(disposed||seq!==page.seq||!root.host.isConnected)return;
-        if(next.restart){resetRemote(key);return loadRemote(key);}
+        if(next.restart){
+          resetRemote(key);status.textContent='File list refreshed. Select Show more to continue.';
+          return loadRemote(key);
+        }
         if(key==='folder-file'){
           const old=folderConnection;
           folder={...next,files:[]};folderConnection=folder.connection;
@@ -180,7 +187,9 @@
         page.error=e.message||'Unable to load files.';
         if(key==='folder-file'&&!page.files.length){folder={...folder,status:'error',error:page.error};paintFolder();}
       }finally{
-        if(!disposed&&seq===page.seq&&root.host.isConnected){page.loading=false;render(key);syncSelection();}
+        if(!disposed&&seq===page.seq&&root.host.isConnected){
+          page.loading=false;render(key);syncSelection();
+        }
       }
     }
     const sections=[[clipTitle,clip,'history'],[favoriteTitle,favoriteGrid,'favorites'],[folderTitle,folderGrid,'folder-file'],[downTitle,down,'download']];
@@ -216,6 +225,7 @@
       page.pager.hidden=collapsed.has(key)||(page.total<=PAGE_SIZE&&!error);
       page.summary.textContent=error||page.shown+' of '+page.total+' files';
       const loading=remote.get(key)?.loading===true;
+      if(key==='download')downloadRefresh.setAttribute('aria-disabled',String(loading));
       page.more.hidden=remaining<=0&&!error;
       // Keep the actual button focusable during asynchronous loading; the
       // handler ignores repeat requests while the page is pending.
@@ -381,13 +391,16 @@
       if(!node.isConnected||!data||!/^data:image\/jpeg;base64,/.test(data)||node.classList.contains('has-thumb'))return;
       const img=el('img');img.alt='';img.loading='lazy';img.addEventListener('load',()=>node.classList.add('has-thumb'),{once:true});img.addEventListener('error',()=>img.remove(),{once:true});img.src=data;node.append(img);
     }
+    let previewEpoch=0;
     function pumpPreviews(){
+      if(disposed)return;
       while(previewActive<2&&previewQueue.size){
         const [id,node]=previewQueue.entries().next().value;previewQueue.delete(id);
         if(!node.isConnected||!prefs.previews)continue;
         if(previewCache.has(id)){putPreview(node,previewCache.get(id));continue;}
-        previewActive++;
+        previewActive++;const epoch=previewEpoch;
         request('folder-preview',{id}).then(data=>{
+          if(disposed||epoch!==previewEpoch)return;
           previewCache.set(id,data||null);while(previewCache.size>64)previewCache.delete(previewCache.keys().next().value);
           putPreview(node,data);
         }).catch(()=>{}).finally(()=>{previewActive--;pumpPreviews();});
@@ -484,14 +497,29 @@
         folder.status==='permission'?'Folder access needs permission.':folder.status==='error'?folder.error:'Connect your computer’s Downloads folder.';
     }
     async function refreshFolder(){
-      folderRefresh.disabled=true;previewCache.clear();
-      await loadRemote('folder-file',{reset:true});folderRefresh.disabled=false;
+      if(disposed||folderRefresh.disabled)return;
+      folderRefresh.disabled=true;previewEpoch++;previewCache.clear();previewQueue.clear();
+      // Rebuild only the folder tiles so their previews can be re-observed.
+      rendered.delete('folder-file');
+      try{await loadRemote('folder-file',{reset:true});}
+      finally{folderRefresh.disabled=false;}
+    }
+    async function refreshDownloads(){
+      if(disposed||remote.get('download').loading)return;
+      await loadRemote('download',{reset:true});
     }
     async function refresh(){
-      const id=++refreshId,next=await request('list',{historyOnly:true});
+      const id=++refreshId;
+      let next;
+      try{next=await request('list',{historyOnly:true});}
+      catch(e){
+        if(id!==refreshId||disposed||!root.host.isConnected)return;
+        next={...state,auto:false,warning:'History unavailable: '+(e.message||'Reload the extension.')};
+      }
       if(id!==refreshId||disposed||!root.host.isConnected)return;
       state=privateMode?{...next,files:history.list(),auto:state.auto}:next;
       auto.checked=state.auto;paintSettings();render();syncSelection();
+      if(next.warning)status.textContent=next.warning;
       if(!remoteReady){remoteReady=true;void loadRemote('download');void loadRemote('folder-file');}
     }
     async function thumb(blob) {
@@ -500,8 +528,10 @@
       try{img=await createImageBitmap(blob);const canvas=document.createElement('canvas');const scale=Math.min(1,160/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.75);}catch{return null;}finally{img?.close();}
     }
     async function store(blob,filename,automatic=false){
+      if(disposed)throw Error('Picker was closed.');
       if(!blob.size||blob.size>16*1024*1024)throw Error('Cache limit: 16 MB per file. Use Browse files for larger files.');
       const preview=await thumb(blob);
+      if(disposed)throw Error('Picker was closed.');
       if(privateMode){
         const id='private-'+(++privateSequence);
         const entry=history.add({id,name:C.name(filename).slice(0,255),type:blob.type||C.mime(filename),size:blob.size,time:Date.now(),thumb:preview,data:blob});
@@ -510,8 +540,10 @@
         return entry;
       }
       const data=C.base64(new Uint8Array(await blob.arrayBuffer()));
+      if(disposed)throw Error('Picker was closed.');
       const entry=await request('cache',{name:filename,type:blob.type,data,thumb:preview,clipboard:filename.startsWith('Clipboard-'),automatic});
       // Retain the actual current-session bytes, even if history is evicted in another tab.
+      if(disposed)return entry;
       liveFiles.delete(entry.id);liveFiles.set(entry.id,{name:entry.name,type:entry.type,data:blob});
       let retained=0,count=0;
       for(const [id,value] of [...liveFiles].reverse()){
@@ -655,8 +687,10 @@
         const selected=[...selection.values()];
         if(selected.reduce((sum,{item})=>sum+item.size,0)>64*1024*1024)throw Error('Selected files exceed 64 MB. Use Browse files for larger batches.');
         for(const {item,source} of selected){
+          if(disposed||!root.host.isConnected)throw Error('Picker was closed.');
           let f;
           try{f=await resolveFile(item,source);}catch(e){throw Error(item.name+': '+e.message);}
+          if(disposed||!root.host.isConnected)throw Error('Picker was closed.');
           if(!C.accept(f.name,f.type,target.accept))throw Error(f.name+': file type is not accepted.');
           total+=f.size;
           if(total>64*1024*1024)throw Error('Selected files exceed 64 MB. Use Browse files for larger batches.');
@@ -695,12 +729,16 @@
     search.focus({preventScroll:true});
     // Render existing files before automatic clipboard reads; selection remains
     // available while the background capture finishes.
-    api.storage.local.get(['auto','qfAppearance']).then(async settings=>{
-      if(!root.host.isConnected)return;
+    api.storage.local.get(['auto','qfAppearance']).catch(()=>{
+      status.textContent='Preferences unavailable; using safe defaults.';
+      return {auto:false,unavailable:true};
+    }).then(async settings=>{
+      if(disposed||!root.host.isConnected)return;
       prefs=C.normalizePrefs(settings.qfAppearance);auto.checked=privateMode?false:settings.auto!==false;
       state.auto=auto.checked;paintSettings();settingsButton.disabled=false;
       await refresh();
-      if(auto.checked&&!busy&&root.host.isConnected)void capture(true);
+      if(settings.unavailable){auto.checked=false;state.auto=false;paintSettings();}
+      if(auto.checked&&!busy&&!disposed&&root.host.isConnected)void capture(true);
     }).catch(e=>{settingsButton.disabled=false;status.textContent=e.message;});
     // Window capture shields the private shadow from the website; route only real
     // user clicks to our registered controls, never page-generated events.

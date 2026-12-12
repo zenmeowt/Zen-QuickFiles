@@ -1,6 +1,7 @@
 """Generate browser-specific, dependency-free extension bundles."""
 import base64
 import json
+import hashlib
 import tomllib
 from icons import generate_icons
 import shutil
@@ -68,9 +69,26 @@ for browser in ("chromium", "firefox"):
     with ZipFile(archive) as z:
         assert z.testzip() is None
         assert "manifest.json" in z.namelist() and "core.wasm" in z.namelist()
-        assert json.loads(z.read("manifest.json"))["incognito"] == ("split" if browser == "chromium" else "spanning")
+        packaged = json.loads(z.read("manifest.json"))
+        assert packaged["version"] == base["version"]
+        assert packaged["incognito"] == ("split" if browser == "chromium" else "spanning")
+        assert packaged["manifest_version"] == 3
+        assert z.read("core.wasm")[:4] == b"\0asm"
+        references = [packaged["action"]["default_popup"], *packaged["icons"].values(),
+                      *packaged["action"]["default_icon"].values()]
+        references += [script for group in packaged["content_scripts"] for script in group["js"]]
+        background = packaged["background"]
+        references += [background["service_worker"]] if "service_worker" in background else background["scripts"]
+        assert set(references) <= set(z.namelist()), "Manifest references missing files"
+        assert set(packaged["permissions"]) == ({"downloads", "clipboardRead", "storage", "offscreen"} if browser == "chromium" else {"downloads", "clipboardRead", "storage"}), "Unexpected permission change"
+        assert packaged["optional_host_permissions"] == ["file:///*"]
+        assert not any(p.startswith("/") or ".." in Path(p).parts for p in z.namelist()), "Unsafe archive path"
         assert len(z.namelist()) == len(set(z.namelist()))
         assert ("data:image/png;base64," + base64.b64encode(z.read("icons/icon-128.png")).decode("ascii")).encode("ascii") in z.read("panel.js"), "Header logo must match the packaged PNG"
         for n in (16, 32, 48, 128):
             assert z.read(f"icons/icon-{n}.png")[:8] == b"\x89PNG\r\n\x1a\n"
     print(archive.name, archive.stat().st_size, "bytes")
+
+# Ship integrity hashes of the exact tested archives, without changing their names.
+archives = [DIST / f"zen-quickfiles-{browser}.zip" for browser in ("chromium", "firefox")]
+(DIST / "SHA256SUMS.txt").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in archives), encoding="ascii")

@@ -545,6 +545,12 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');
   await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
   await waitCount('download',10);await waitCount('folder-file',10);
+  // A manual download refresh must observe changes rather than reuse its old snapshot.
+  await folderWorker.evaluate(()=>{downloads=async()=>[{id:2000,name:'fresh-download.txt',type:'text/plain',size:1,time:999,thumb:null}];});
+  await clickControl('data-qf-download-refresh');assert.equal((await waitCount('download',1)).first,'fresh-download.txt');
+  await clickControl('data-qf-show-more','history');
+  assert.equal(attr((await waitNodes(n=>cached(n)&&attr(n,'aria-label')==='page-23.txt'))[0],'aria-pressed'),'true','Refresh lost independent history selection');
+  await clickControl('data-qf-show-less','history');
   // Scroll header and tools with file rows, but retain the attach footer.
   const scrollGeometry=await geometry(await panelNode(),String(function(){
     const scroll=this.querySelector('.main-scroll'),top=this.querySelector('.top'),footer=this.querySelector('.footer');

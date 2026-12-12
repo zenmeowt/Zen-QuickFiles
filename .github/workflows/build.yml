@@ -23,8 +23,11 @@ jobs:
         run: |
           for f in extension/*.js; do node --check "$f"; done
           node --test tests/core.test.cjs
-      - name: Build browser ZIPs
-        run: python3 build.py
+      - name: Build and verify browser ZIPs
+        run: |
+          python3 build.py
+          cd dist
+          sha256sum -c SHA256SUMS.txt
       - name: Chromium upload regression
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
@@ -44,6 +47,11 @@ jobs:
         with:
           name: zen-quickfiles-firefox
           path: dist/zen-quickfiles-firefox.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zen-quickfiles-checksums
+          path: dist/SHA256SUMS.txt
           if-no-files-found: error
 
   release:
@@ -73,8 +81,10 @@ jobs:
           set -euo pipefail
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           tag="v$version"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
           for browser in chromium firefox; do
             python3 -m zipfile -t "dist/zen-quickfiles-$browser.zip"
+            python3 -c 'import json,sys,zipfile; assert json.loads(zipfile.ZipFile(sys.argv[1]).read("manifest.json"))["version"]==sys.argv[2]' "dist/zen-quickfiles-$browser.zip" "$version"
           done
           # A delayed workflow from an older main commit must not replace Latest.
           main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
@@ -99,11 +109,11 @@ jobs:
               exit 1
             fi
             gh release create "$tag" \
-              dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip \
+              dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip dist/SHA256SUMS.txt \
               --target "$RELEASE_SHA" \
               --title "Zen QuickFiles $tag" \
               --latest \
-              --notes "See README.md for current features, privacy and compatibility limits. Automated build and representative Chromium regression checks passed. Manual private-window and live site testing and Firefox signing remain pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+              --notes "See README.md and CHANGELOG.md for features, privacy and compatibility limits. Automated Chromium regression, unit tests, manifest validation and SHA-256 package checks passed. Manual private-window, Firefox runtime and live site testing remain pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging. SHA256SUMS.txt verifies the exact downloadable packages."
           fi
           # Promote every previously published prerelease, leaving drafts alone.
           # Historical releases must never replace the current Latest designation.
@@ -118,6 +128,10 @@ jobs:
           test -z "$remaining"
           echo "Verified all published releases are regular releases."
           gh release view "$tag" --json tagName,isPrerelease,isDraft,url,assets --jq '{tagName,isPrerelease,isDraft,url,assets:[.assets[].name]}'
+          gh release view "$tag" --json assets --jq '.assets[].name' > /tmp/qf-assets.txt
+          if [ "$version" = "1.0.0" ]; then
+            grep -Fxq SHA256SUMS.txt /tmp/qf-assets.txt
+          fi
           latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
           test "$latest" = "$tag"
           echo "Verified latest release: $latest"

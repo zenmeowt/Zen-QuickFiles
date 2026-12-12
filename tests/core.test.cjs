@@ -143,7 +143,7 @@ test('download pages extend beyond old 35-file cap and preserve private scope',a
  records.push({id:999,incognito:false,state:'complete',filename:'normal.txt'});
  const api={runtime:{id:'test',getURL:p=>'extension://test/'+p,onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}},
  downloads:{search:async q=>{queryLimit=q.limit;return records;},getFileIcon:async()=>{icons++;return null;}},extension:{inIncognitoContext:false}};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),{QFCore:C,chrome:api,console,setTimeout:()=>1,clearTimeout:()=>{}});
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),{QFCore:C,chrome:api,crypto:require('node:crypto').webcrypto,console,setTimeout:()=>1,clearTimeout:()=>{}});
  const sender={id:'test',tab:{id:1,incognito:true},frameId:0};
  const args={session:'a'.repeat(32),sort:'name',offset:0};
  const send=(op,fields={},who=sender)=>new Promise(resolve=>listener({op,...args,...fields},who,resolve));
@@ -156,4 +156,20 @@ test('download pages extend beyond old 35-file cap and preserve private scope',a
  const foreign=(await send('download-page',{offset:10,snapshot:first.snapshot},{...sender,tab:{id:2,incognito:true}})).value;
  assert.equal(foreign.restart,true);
  await send('listing-close');assert.equal((await send('download-page',{offset:10,snapshot:first.snapshot})).value.restart,true);
+ const reopened=(await send('download-page')).value;
+ assert.notEqual(reopened.snapshot,first.snapshot);
+ assert.equal((await send('download-page',{offset:10,snapshot:first.snapshot})).value.restart,true);
+ const fresh=(await send('download-page',{reset:true})).value;
+ assert.notEqual(fresh.snapshot,reopened.snapshot);
+});
+
+test('download read rejects missing or changed files before returning bytes',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+ let listener,record={id:1,state:'complete',filename:'/home/me/Downloads/file.txt',fileSize:3,exists:true};
+ const api={runtime:{id:'test',getURL:p=>'extension://test/'+p,onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}},downloads:{search:async()=>[record]},permissions:{contains:async()=>true},extension:{inIncognitoContext:false}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),{QFCore:C,chrome:api,console,Uint8Array,fetch:async()=>new Response(new Uint8Array([97,98,99]))});
+ const send=()=>new Promise(resolve=>listener({op:'download',id:1},{id:'test',tab:{incognito:false}},resolve));
+ assert.equal((await send()).value.data,'YWJj');
+ record={...record,fileSize:4};assert.match((await send()).error,/size changed/);
+ record={...record,exists:false};assert.match((await send()).error,/missing/);
 });

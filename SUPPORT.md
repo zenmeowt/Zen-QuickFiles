@@ -1,0 +1,19 @@
+# Zen QuickFiles support
+
+## Installation and upgrade
+Download the regular release ZIP for your browser and extract it. Chromium: replace the files in your existing unpacked extension folder, reload the extension on the extensions page, and reload open website tabs. Do not uninstall if you want to retain local history. Firefox: temporary installation through about:debugging requires selecting manifest.json; persistent installation requires Mozilla signing. Safari is not supported.
+
+To verify an archive, compare its SHA-256 hash with SHA256SUMS.txt from the same release. On Windows PowerShell, run `Get-FileHash .\zen-quickfiles-chromium.zip -Algorithm SHA256`. On Linux run `sha256sum -c SHA256SUMS.txt` with both archives present.
+
+## Troubleshooting
+- Picker does not open: reload the website after extension updates. Some protected pages, custom upload controls and closed shadow inputs require the native picker.
+- Local file unavailable: check the optional file URL permission in the extension details and toolbar Settings. Reconnect the folder if needed, or use Browse files.
+- Downloads missing: click Refresh in the Recent downloads section. Browser history or private mode may hide some records.
+- Large directory: ten files initially, Show more reveals further results; search includes the available directory index. Path listings retain an 8 MiB response limit and handle traversal is depth-limited.
+- Visual artifacts: disable Glass effects in Settings, especially on a GPU with unstable compositor rendering.
+- History unavailable: reopen the picker; do not uninstall or delete browser storage to troubleshoot unless you intend to lose your cached files. Browse files remains available.
+
+## Compatibility checks
+Automated validation covers representative Chromium upload flows, storage migration, metadata pagination, file management, keyboard navigation, previews, viewport geometry and package integrity. Before distributing to a new environment, manually check normal and private windows, local file access, native fallback, site-specific upload controls, operating system folder permissions and window maximization/restoration. Firefox runtime behavior and signing are not covered by the Chromium regression suite.
+
+When reporting an issue, include extension version, browser version, OS, operation and error text. Do not include private files, clipboard contents or local paths unless you intentionally choose to share them.

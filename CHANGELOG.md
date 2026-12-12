@@ -1,0 +1,30 @@
+# Zen QuickFiles changelog
+
+## 1.0.0 — Stable milestone
+- Preserve the v0.9.3 UI, local-first storage and file-management workflows.
+- Add explicit download refresh, unique listing snapshot identities, and storage failure isolation.
+- Reject known missing or size-changed downloads; stop further file preparation on picker close.
+- Clear stale preview work on folder refresh and discard pending previews on close.
+- Validate packaged manifest references, permissions, WASM, version, ZIP integrity and SHA-256 checksums.
+- Publish regular GitHub releases only after automated build and Chromium regression checks.
+
+## 0.9.3
+Remove fixed folder and download count limits, paginate metadata in the background, scroll the toolbar with files, suspend backdrop blur during viewport changes, and preserve keyboard focus and duplicate clipboard tiles.
+
+## 0.9.2
+Ten visible files per section with Show more and Show less.
+
+## 0.9.1
+Content-first glass interface, compact attachment footer, contextual history actions.
+
+## 0.9.0
+Glass theme, separate Settings modal, keyboard navigation, image preview, filters, collapsible sections and density controls.
+
+## 0.8.0
+Favorites, multiple folders, recent references, advanced search, individual deletion and automatic authorized Downloads-folder detection.
+
+## 0.7.0
+Binary history storage, atomic migration, faster listing and incremental rendering.
+
+## 0.6.5
+Fixed intrinsic toolbar popup dimensions.

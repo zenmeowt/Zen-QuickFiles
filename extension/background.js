@@ -65,7 +65,7 @@ async function classify(b) {
   try {
     wasmPromise ||= fetch(api.runtime.getURL('core.wasm')).then(r=>{if(!r.ok)throw Error('WASM unavailable');return r.arrayBuffer();}).then(b=>WebAssembly.instantiate(b)).then(x=>x.instance.exports);
     return (await wasmPromise).classify(...C.header(b));
-  } catch { return 0; }
+  } catch { wasmPromise=null;return 0; }
 }
 async function cache(m) {
   if(typeof m.data!=='string'||m.data.length>Math.ceil(MAX_CACHE/3)*4) throw Error('Cache limit: 16 MB per file.');
@@ -195,7 +195,11 @@ async function findDownload(id,privateMode=false) {
 }
 async function readDownload(id,privateMode=false) {
   const d=await findDownload(id,privateMode);
+  if(d.exists===false)throw Error('Download file is missing. Refresh downloads or use Browse files.');
   if(d.fileSize>MAX_FILE)throw Error('Large file — use Browse files.');
+  // Download metadata can outlive a replaced file. Do not attach changed bytes
+  // when the browser knows the original file size.
+  const checkSize=size=>{if(Number.isSafeInteger(d.fileSize)&&d.fileSize>=0&&d.fileSize!==size)throw Error('Download file size changed. Use Browse files to select the current file.');};
   const allowed=await api.permissions.contains({origins:['file:///*']}).catch(()=>false);
   if(!allowed)throw Error('Local file access is not enabled. Enable access or use Browse files.');
   const url=C.fileURL(d.filename), info={name:C.name(d.filename),type:d.mime||C.mime(d.filename)};
@@ -204,12 +208,19 @@ async function readDownload(id,privateMode=false) {
   catch{
     // Chromium service workers cannot always fetch file:// URLs. Try the extension
     // document after the same permission and download-history checks.
-    try{const value=await authorizedLocal('read-local',{url});return {...info,data:value.data};}
+    let value;
+    try{value=await authorizedLocal('read-local',{url});}
     catch{throw Error('Download file is missing or browser denied access. Enable file URL access, or use Browse files / Add to history.');}
+    const data=value.data;
+    if(typeof data!=='string')throw Error('Download contents unavailable.');
+    const size=Math.floor(data.length*3/4)-(data.endsWith('==')?2:data.endsWith('=')?1:0);
+    if(size>MAX_FILE)throw Error('Large file — use Browse files.');
+    checkSize(size);return {...info,data};
   }
   const reader=r.body.getReader(), chunks=[];let total=0;
   try {while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>MAX_FILE){await reader.cancel();throw Error('Large file — use Browse files.');}chunks.push(value);}}
   finally{reader.releaseLock();}
+  checkSize(total);
   const b=new Uint8Array(total);let off=0;for(const c of chunks){b.set(c,off);off+=c.length;}
   return {name:C.name(d.filename),type:d.mime||C.mime(d.filename),data:C.base64(b)};
 }
@@ -250,7 +261,7 @@ api.runtime.onInstalled.addListener(()=>{if(!api.extension?.inIncognitoContext)g
 // Metadata snapshots are scoped to a picker, tab/frame and private mode.
 // Full metadata is needed for global sort/search; only requested pages cross IPC.
 const listings=new Map(), LIST_TTL=180000, MAX_LISTINGS=12, LIST_PAGE=10;
-let listingSerial=0;
+// A worker restart must never accidentally reuse a former snapshot identity.
 function listingKey(m,scope,source){
   if(typeof m.session!=='string'||!/^[a-f0-9]{32}$/.test(m.session))throw Error('Invalid picker session');
   return scope+':'+m.session+':'+source;
@@ -267,12 +278,16 @@ function touchListing(key,entry){
 async function filePage(m,privateMode,scope,source){
   const key=listingKey(m,scope,source);
   if(!Number.isSafeInteger(m.offset)||m.offset<0)throw Error('Invalid file page');
-  if(m.reset===true)dropListing(key);
+  if(m.reset===true){
+    dropListing(key);
+    if(source==='folder-file')previewIndexes.clear();
+    else iconCache.clear();
+  }
   let entry=listings.get(key);
   if(m.offset>0&&(!entry||m.snapshot!==entry.id))return {restart:true};
   if(!entry){
     while(listings.size>=MAX_LISTINGS)dropListing(listings.keys().next().value);
-    entry={id:++listingSerial,cancelled:false,connection:m.connection};
+    entry={id:crypto.randomUUID(),cancelled:false,connection:m.connection};
     const current=entry;
     entry.promise=(async()=>{
       if(source==='download')return {files:await downloads(privateMode)};
@@ -308,6 +323,7 @@ async function filePage(m,privateMode,scope,source){
   const matches=entry.matches,total=matches.length,rows=matches.slice(m.offset,m.offset+LIST_PAGE);
   const files=source==='download'?await Promise.all(rows.map(async x=>({...x,thumb:m.previews===false?null:await downloadIcon(x,privateMode)}))):rows;
   if(entry.cancelled)throw Error('File listing cancelled.');
+  touchListing(key,entry);
   const {files:all,...status}=result;
   return {...status,files,total,snapshot:entry.id};
 }
@@ -333,7 +349,20 @@ async function handle(m,privateMode=false,scope='') {
     case 'folder-file': if(!globalThis.QFFolder)throw Error('Folder support unavailable.');return QFFolder.read(m.id,folderServices);
     case 'folder-preview': if(!globalThis.QFFolder)return null;return QFFolder.preview(m.id,{...folderServices,localIndex:url=>previewIndex(url,privateMode)});
     case 'folder-config': previewIndexes.clear();await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;
-    case 'list': {const [files,ds,settings,recent]=await Promise.all([query('readonly',s=>s.getAll()),m.historyOnly===true?Promise.resolve([]):downloads().catch(()=>[]),api.storage.local.get('auto'),recentReferences()]);return {files:files.sort((a,b)=>b.time-a.time),downloads:ds,auto:settings.auto!==false,recent};}
+    case 'list': {
+      const [history,ds,settings,recent]=await Promise.allSettled([
+        query('readonly',s=>s.getAll()),m.historyOnly===true?Promise.resolve([]):downloads(),
+        api.storage.local.get('auto'),recentReferences()
+      ]);
+      const files=history.status==='fulfilled'?history.value:[],errors=[];
+      if(history.status==='rejected')errors.push('Clipboard history is unavailable. Reopen the picker to retry.');
+      if(settings.status==='rejected')errors.push('Preferences unavailable; automatic capture paused.');
+      if(recent.status==='rejected')errors.push('Recently used history is unavailable.');
+      if(ds.status==='rejected')errors.push('Downloads unavailable.');
+      return {files:files.sort((a,b)=>b.time-a.time),downloads:ds.status==='fulfilled'?ds.value:[],
+        auto:settings.status==='fulfilled'&&settings.value.auto!==false&&history.status==='fulfilled',
+        recent:recent.status==='fulfilled'?recent.value:[],warning:errors.join(' ')};
+    }
     case 'cache': return cache(m);
     case 'cached': return cached(m.id);
     case 'history-manage': return manageHistory(m.id,m.action);
