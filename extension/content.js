@@ -98,8 +98,10 @@
     else if(e.type==='keydown'&&e.isTrusted){if(!s.ui?.keydown(e)&&e.key==='Escape'){e.preventDefault();close(s);}}
     else if(e.type==='paste'&&e.isTrusted)s.ui?.paste(e);
     else if(e.type==='input'&&e.isTrusted)s.ui?.input(e);
+    else if(['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'].includes(e.type)&&e.isTrusted)s.ui?.cropPointer(e);
+    else if(e.type==='wheel'&&e.isTrusted)s.ui?.cropWheel(e);
   };
-  for(const type of ['pointerdown','pointerup','pointermove','pointerover','pointerout','mousedown','mouseup',
+  for(const type of ['pointerdown','pointerup','pointermove','pointercancel','lostpointercapture','pointerover','pointerout','mousedown','mouseup',
     'mousemove','click','dblclick','auxclick','contextmenu','touchstart','touchend','touchmove',
     'focus','blur','focusin','focusout','keydown','keyup','paste','input','wheel','dragenter','dragover','drop']){
     window.addEventListener(type,shield,{capture:true,passive:false});

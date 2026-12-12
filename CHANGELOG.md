@@ -1,5 +1,12 @@
 # Zen QuickFiles changelog
 
+## 1.5.1 — Interactive Image Crop Editor
+- Replaced the default coordinate-first crop interface with a large visual canvas, movable crop box, resize handles, rule-of-thirds guide and dimmed outside area.
+- Free crop and 1:1, 16:9, 9:16, 4:3 and 3:2 aspect-ratio presets; locked ratios resize from corner handles.
+- Zoom controls adjust the crop around its center; rotation buttons preview the actual orientation.
+- Keyboard move/resize/zoom, optional precise source-pixel coordinates, and reset crop.
+- Output format, compression, resizing, local processing and explicit attachment confirmation remain unchanged.
+
 ## 1.5.0 — Advanced File Tools
 - Local non-destructive image preparation: pixel crop, quarter-turn rotation, resize, PNG/JPEG/WebP conversion, quality and output size controls.
 - Review original and generated image previews, dimensions and encoded file size before choosing a temporary upload copy; toolbar picker can explicitly save a copy to history.

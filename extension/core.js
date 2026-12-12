@@ -279,6 +279,50 @@
     const maxBytes=integer(options.maxBytes??IMAGE_LIMIT,1,IMAGE_LIMIT,'target size');
     return {x,y,w,h,rotate,width:outWidth,height:outHeight,format,quality,maxBytes};
   }
+  // All crop operations use image pixels, not CSS pixels. The display can
+  // rotate independently; inverse mapping keeps the original encoder contract.
+  function clampCrop(rect,width,height){
+    const w=Math.max(1,Math.min(width,Math.round(rect.w))),h=Math.max(1,Math.min(height,Math.round(rect.h)));
+    return {x:Math.max(0,Math.min(width-w,Math.round(rect.x))),y:Math.max(0,Math.min(height-h,Math.round(rect.y))),w,h};
+  }
+  function rotateCrop(rect,width,height,angle){
+    const {x,y,w,h}=rect;
+    if(angle===90)return {x:height-y-h,y:x,w:h,h:w};
+    if(angle===180)return {x:width-x-w,y:height-y-h,w,h};
+    if(angle===270)return {x:y,y:width-x-w,w:h,h:w};
+    return {...rect};
+  }
+  function fitCrop(width,height,ratio,zoom=1,cx=width/2,cy=height/2){
+    ratio=Number.isFinite(ratio)&&ratio>0?ratio:width/height;
+    zoom=Math.max(1,Math.min(64,zoom));
+    const w=Math.min(width,height*ratio)/zoom,h=w/ratio;
+    return clampCrop({x:cx-w/2,y:cy-h/2,w,h},width,height);
+  }
+  function dragCrop(rect,width,height,handle,dx,dy,ratio=0){
+    if(handle==='move')return clampCrop({...rect,x:rect.x+dx,y:rect.y+dy},width,height);
+    const west=handle.includes('w'),east=handle.includes('e'),north=handle.includes('n'),south=handle.includes('s');
+    if(!west&&!east&&!north&&!south)return {...rect};
+    let x=rect.x,y=rect.y,w=rect.w,h=rect.h;
+    if(ratio>0&&(west||east)&&(north||south)){
+      const ax=west?x+w:x,ay=north?y+h:y;
+      const wantedW=w+(west?-dx:dx),wantedH=h+(north?-dy:dy);
+      const maxW=west?ax:width-ax,maxH=north?ay:height-ay;
+      const max=Math.min(maxW,maxH*ratio);
+      const min=Math.min(max,Math.max(1,ratio));
+      const actual=Math.max(min,Math.min(max,(wantedW+wantedH/ratio)/(1+1/(ratio*ratio))));
+      // Orthogonal projection onto (ratio, 1). Use a positive bounded size.
+      w=Math.max(1,Math.min(maxW,Math.round(actual)));h=Math.max(1,Math.min(maxH,Math.round(actual/ratio)));
+      return clampCrop({x:west?ax-w:ax,y:north?ay-h:ay,w,h},width,height);
+    }
+    const right=x+w,bottom=y+h;
+    if(west)x=Math.max(0,Math.min(right-1,Math.round(x+dx)));
+    if(east)w=Math.max(1,Math.min(width-x,Math.round(w+dx)));
+    if(west)w=right-x;
+    if(north)y=Math.max(0,Math.min(bottom-1,Math.round(y+dy)));
+    if(south)h=Math.max(1,Math.min(height-y,Math.round(h+dy)));
+    if(north)h=bottom-y;
+    return clampCrop({x,y,w,h},width,height);
+  }
   function copyName(filename,format=null){
     const original=name(filename),dot=original.lastIndexOf('.');
     const stem=dot>0?original.slice(0,dot):original;
@@ -327,5 +371,5 @@
     }
     return {files:within,children:[...children].sort((a,b)=>collator.compare(a,b))};
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup,normalizeTheme,normalizeShortcuts,shortcutMatches,sectionKeys,normalizePresets,themePalette,SHORTCUTS,metadataIndex,virtualWindow,imagePlan,copyName,batchNames,IMAGE_LIMIT,IMAGE_PIXELS,IMAGE_FORMATS};
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup,normalizeTheme,normalizeShortcuts,shortcutMatches,sectionKeys,normalizePresets,themePalette,SHORTCUTS,metadataIndex,virtualWindow,imagePlan,clampCrop,rotateCrop,fitCrop,dragCrop,copyName,batchNames,IMAGE_LIMIT,IMAGE_PIXELS,IMAGE_FORMATS};
 })();

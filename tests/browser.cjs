@@ -325,7 +325,28 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   async function imageField(key,value){
     await clickControl('data-qf-image-field',key);await page.keyboard.press('Control+a');await page.keyboard.type(String(value));
   }
-  await imageField('w',6);await imageField('h',4);await imageField('rotate',90);await imageField('width',2);
+  // Drag the actual crop canvas rather than setting its coordinate fields.
+  const cropCanvas=await control('data-qf-crop-canvas');
+  async function cropState(){return geometry(await panelNode(),String(function(){const canvas=this.querySelector('[data-qf-crop-canvas]');return {crop:JSON.parse(canvas.dataset.qfCrop),rotation:Number(canvas.dataset.qfRotation)};}));}
+  const bounds=await geometry(cropCanvas,String(function(){const r=this.getBoundingClientRect(),scale=(this.height-36)/8;return {x:r.left+(this.width-8*scale)/2*r.width/this.width,y:r.top+18*r.height/this.height,sx:scale*r.width/this.width,sy:scale*r.height/this.height};}));
+  await page.mouse.move(bounds.x+8*bounds.sx,bounds.y+8*bounds.sy);
+  await page.mouse.down();await page.mouse.move(bounds.x+6*bounds.sx,bounds.y+4*bounds.sy,{steps:8});await page.mouse.up();
+  assert.deepEqual((await cropState()).crop,{x:0,y:0,w:6,h:4},'Drag handle did not resize crop');
+  await page.mouse.move(bounds.x+3*bounds.sx,bounds.y+2*bounds.sy);
+  await page.mouse.down();await page.mouse.move(bounds.x+4*bounds.sx,bounds.y+3*bounds.sy,{steps:8});await page.mouse.up();
+  assert.deepEqual((await cropState()).crop,{x:1,y:1,w:6,h:4},'Drag did not move crop');
+  await clickControl('data-qf-crop-rotate','right');
+  assert.deepEqual(await cropState(),{crop:{x:1,y:1,w:6,h:4},rotation:90});
+  await clickControl('data-qf-crop-reset');
+  await clickControl('data-qf-crop-ratio','1');await clickControl('data-qf-crop-zoom-in');
+  const zoomed=await cropState();assert.equal(zoomed.crop.w,zoomed.crop.h);assert.ok(zoomed.crop.w<8);
+  await clickControl('data-qf-crop-reset');
+  await clickControl('data-qf-crop-precise');
+  await imageField('w',6);await imageField('h',4);await imageField('rotate',90);
+  assert.deepEqual(await cropState(),{crop:{x:0,y:0,w:6,h:4},rotation:90});
+  await clickControl('data-qf-crop-precise');
+  await imageField('width',2);
+  await page.screenshot({path:'dist/ui-preview/crop-editor.png'});
   await clickControl('data-qf-image-format','image/jpeg');
   await clickControl('data-qf-image-generate');
   await waitNodes(n=>attr(n,'data-qf-image-use')!==undefined&&attr(n,'disabled')===undefined);
@@ -353,7 +374,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await page.locator('#custom').click();await waitNodes(cached,2);
   assert.equal((await pickerNodes(n=>cached(n)&&String(attr(n,'aria-label')).startsWith('Prepared-'))).length,0,'Upload copy rename persisted to original history');
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
-  console.log('PASS: local image crop/rotate/resize/JPEG conversion, exact attached bytes, comparison, bulk selection and non-destructive batch rename');
+  console.log('PASS: visual crop resize/move, zoom, live rotation, precise crop, JPEG conversion, exact attached bytes, comparison, bulk selection and non-destructive batch rename');
   // Missing original field: keep the picker open and refuse to redirect to #direct.
   await page.locator('#custom').click();await waitNodes(cached,2);
   await clickNode((await waitNodes(cached,2))[0]);

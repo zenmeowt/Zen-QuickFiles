@@ -108,9 +108,10 @@ Rollback disables the scheduled task to avoid immediately reinstalling the newer
 ### Prepare files before uploading
 
 1. Select an image, open **File tools**, then **Edit image** (or right-click an image and choose **Edit image copy**).
-2. Enter crop coordinates in source pixels, rotation (0/90/180/270 degrees), output dimensions, format, quality, and target size in KiB. Zero output width uses the rotated crop width; zero height preserves its aspect ratio.
-3. Choose **Generate preview** and review the original and generated image, resulting dimensions and size.
-4. Choose **Use generated copy** to stage it for the current upload, then Attach when ready. In the toolbar picker, **Save copy to history** is an explicit separate action.
+2. Drag the crop box to move it and drag its handles to resize. Choose Free, 1:1, 16:9, 9:16, 4:3 or 3:2, zoom with the slider or +/− buttons, and rotate left/right with a live orientation preview. Use **Precise crop coordinates** for source-pixel values when needed. With the canvas focused, arrow keys move, Shift+arrows resize and +/− zoom. Ctrl+wheel over the canvas also zooms the crop.
+3. Set output dimensions, format, quality, and target size in KiB. Zero output width uses the rotated crop width; zero height preserves its aspect ratio.
+4. Choose **Generate preview** and review the crop and generated image, resulting dimensions and size.
+5. Choose **Use generated copy** to stage it for the current upload, then Attach when ready. In the toolbar picker, **Save copy to history** is an explicit separate action.
 
 PNG preserves transparency; JPEG composites onto white. PNG, JPEG, WebP, BMP and AVIF input decoding depends on browser support. Output is static PNG, JPEG or WebP. Animation and original metadata are not preserved. Inputs and outputs are limited to 16 MiB and decoded images to 16 megapixels; output dimensions are limited to 8192 pixels per side. If the target size cannot be reached at the requested dimensions and supported quality levels, the editor asks you to reduce dimensions or change format instead of silently changing the crop.
 

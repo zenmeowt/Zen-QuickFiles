@@ -29,3 +29,6 @@ When more than 80 files are revealed, the picker mounts only nearby rows. The pa
 
 ## Advanced file tools
 The editor produces temporary copies, not in-place edits. It supports static raster image output, not animated conversion, PDF editing or arbitrary file conversion. For compression, lower the target size and use JPEG/WebP or reduce dimensions; PNG quality is lossless and does not respond to the quality field. File comparison is limited to 8 MiB per file. Bulk selection covers revealed compatible files and preserves existing upload limits. Some browser codecs may be unavailable. Original files remain unchanged.
+
+## Visual cropping
+Drag inside the crop frame to move it, or drag a handle to resize. Choose a fixed ratio for proportional corner resizing. Zoom changes the selected area, not the output pixel dimensions. Rotate buttons display the rotated image and crop; rotation returns to free aspect ratio to preserve the selected region. Reset crop restores the full original. Precise crop coordinates remain available under the optional control and are measured in source pixels. Keyboard arrows move the focused crop, Shift+arrows resize, and +/− zoom.

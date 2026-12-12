@@ -273,3 +273,20 @@ test('image preparation validates crop, rotation, aspect ratio and resource boun
  assert.deepEqual(C.batchNames([{name:'a.PNG'},{name:'b.txt'},{name:'README'}],'Upload',7),['Upload-007.PNG','Upload-008.txt','Upload-009']);
  assert.throws(()=>C.batchNames([{name:'a.png'}],'../bad'),/prefix/);
 });
+
+test('visual crop geometry moves, resizes, zooms and maps all quarter turns',()=>{
+ const rect={x:20,y:30,w:120,h:80};
+ for(const angle of [0,90,180,270]){
+   const rotated=C.rotateCrop(rect,640,480,angle);
+   const side=angle===90||angle===270;
+   assert.deepEqual(C.rotateCrop(rotated,side?480:640,side?640:480,(360-angle)%360),rect);
+ }
+ assert.deepEqual(C.dragCrop(rect,640,480,'move',-100,1000),{x:0,y:400,w:120,h:80});
+ assert.deepEqual(C.dragCrop(rect,640,480,'se',-40,-20),{x:20,y:30,w:80,h:60});
+ assert.deepEqual(C.dragCrop(rect,640,480,'nw',1000,1000),{x:139,y:109,w:1,h:1});
+ assert.deepEqual(C.fitCrop(640,480,16/9),{x:0,y:60,w:640,h:360});
+ assert.deepEqual(C.fitCrop(640,480,1,2),{x:200,y:120,w:240,h:240});
+ const locked=C.dragCrop({x:10,y:10,w:160,h:90},640,480,'se',100,50,16/9);
+ assert.ok(Math.abs(locked.w/locked.h-16/9)<.025);assert.equal(locked.x,10);assert.equal(locked.y,10);
+ const tiny=C.fitCrop(1,16384,16/9,8);assert.ok(tiny.w===1&&tiny.h>=1);
+});
