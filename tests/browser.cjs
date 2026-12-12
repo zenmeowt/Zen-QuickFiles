@@ -223,7 +223,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickControl('data-qf-settings');
   const settingsModal=await waitNodes(n=>attr(n,'id')==='qf-settings-dialog'&&attr(n,'aria-modal')==='true'&&attr(n,'hidden')===undefined);
   assert.equal(settingsModal.length,1,'Settings should be an independent modal');
-  assert.equal((await waitNodes(n=>attr(n,'data-qf-version')==='1.1.0')).length,1);
+  assert.equal((await waitNodes(n=>attr(n,'data-qf-version')===manifest.version)).length,1);
   await clickControl('data-qf-option','accent:teal');await waitAppearance('data-accent','teal');
   await clickControl('data-qf-option','pageSize:20');await waitAppearance('data-page-size','20');
   await clickControl('data-qf-option','pageSize:10');await waitAppearance('data-page-size','10');

@@ -141,5 +141,18 @@
     for(let i=0;i<3;i++)if(a[i]!==b[i])return a[i]>b[i];
     return false;
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion};
+  function folderBrowse(files,path=''){
+    const prefix=typeof path==='string'&&path.length<=4096?path:'';
+    const children=new Set(),within=[];
+    for(const file of files){
+      const relative=file.relative||file.name||'';
+      if(prefix&&!relative.startsWith(prefix+'/'))continue;
+      within.push(file);
+      const rest=prefix?relative.slice(prefix.length+1):relative;
+      const slash=rest.indexOf('/');
+      if(slash>0)children.add(rest.slice(0,slash));
+    }
+    return {files:within,children:[...children].sort((a,b)=>collator.compare(a,b))};
+  }
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse};
 })();

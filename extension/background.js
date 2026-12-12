@@ -317,10 +317,13 @@ async function filePage(m,privateMode,scope,source){
   const sort=C.normalizePrefs({sort:m.sort}).sort;
   const recent=m.recentOnly===true&&!privateMode?await recentReferences():null;
   const recentMap=recent&&new Map(recent.filter(x=>x.source===source).map(x=>[x.id,x.time]));
-  const filterKey=JSON.stringify([query,accept,category,sort,recent]);
+  const folderPath=source==='folder-file'&&typeof m.folderPath==='string'?m.folderPath.slice(0,4096):'';
+  const filterKey=JSON.stringify([query,accept,category,sort,recent,folderPath]);
   if(entry.filterKey!==filterKey){
     const matches=C.searchFilter(query);
-    const found=C.sortItems(result.files.filter(x=>matches(x)&&(category==='all'||C.fileCategory(x)===category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id))),sort);
+    const browse=source==='folder-file'?C.folderBrowse(result.files,folderPath):{files:result.files,children:[]};
+    entry.children=browse.children;
+    const found=C.sortItems(browse.files.filter(x=>matches(x)&&(category==='all'||C.fileCategory(x)===category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id))),sort);
     if(recentMap)found.sort((a,b)=>recentMap.get(b.id)-recentMap.get(a.id));
     entry.filterKey=filterKey;entry.matches=found;
   }
@@ -329,7 +332,7 @@ async function filePage(m,privateMode,scope,source){
   if(entry.cancelled)throw Error('File listing cancelled.');
   touchListing(key,entry);
   const {files:all,...status}=result;
-  return {...status,files,total,snapshot:entry.id};
+  return {...status,files,total,snapshot:entry.id,children:entry.children};
 }
 // Only the public release version is fetched, not user filenames or browsing data.
 let updateInFlight;

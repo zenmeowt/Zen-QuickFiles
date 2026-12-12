@@ -184,3 +184,10 @@ test('workflow preferences and release versions are validated',()=>{
  assert.equal(C.newerVersion('1.0.0','1.0.0'),false);
  assert.deepEqual(C.disabledSites(['https://example.com','https://example.com/path','javascript:alert(1)']),['https://example.com']);
 });
+
+test('folder navigation scopes a metadata index without truncating descendants',()=>{
+ const files=[{name:'a.txt',relative:'a.txt'},{name:'b.txt',relative:'Design/b.txt'},{name:'c.txt',relative:'Design/Assets/c.txt'},{name:'d.txt',relative:'Designs/d.txt'}];
+ assert.deepEqual(C.folderBrowse(files).children,['Design','Designs']);
+ assert.deepEqual(C.folderBrowse(files,'Design').files.map(x=>x.name),['b.txt','c.txt']);
+ assert.deepEqual(C.folderBrowse(files,'Design').children,['Assets']);
+});
