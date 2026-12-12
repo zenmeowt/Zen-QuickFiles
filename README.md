@@ -26,6 +26,10 @@ A fast, local-first file picker for your browser. Find clipboard images, favorit
 <img src="https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/settings-light.png" width="48%" alt="QuickFiles light settings">
 </p>
 
+<p align="center">
+<img src="https://github.com/zenmeowt/Zen-QuickFiles/releases/latest/download/crop-editor.png" width="70%" alt="Interactive visual crop editor">
+</p>
+
 > Screenshots are captured from the Chromium browser regression suite. The glass effect varies with the page behind it.
 
 | | Feature | What it does |

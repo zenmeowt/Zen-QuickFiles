@@ -124,7 +124,7 @@ jobs:
               exit 1
             fi
             gh release create "$tag" \
-              dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip dist/SHA256SUMS.txt tools/update_quickfiles.py dist/ui-preview/picker-dark.png dist/ui-preview/settings-light.png \
+              dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip dist/SHA256SUMS.txt tools/update_quickfiles.py dist/ui-preview/picker-dark.png dist/ui-preview/settings-light.png dist/ui-preview/crop-editor.png \
               --target "$RELEASE_SHA" \
               --title "Zen QuickFiles $tag" \
               --latest \
