@@ -47,7 +47,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish tested prerelease
+    name: Publish tested release
     needs: build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
@@ -76,13 +76,36 @@ jobs:
           for browser in chromium firefox; do
             python3 -m zipfile -t "dist/zen-quickfiles-$browser.zip"
           done
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists. Increment the version for a new release."
+          # A delayed workflow from an older main commit must not replace Latest.
+          main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$main_sha" != "$RELEASE_SHA" ]; then
+            echo "Skipping release: a newer main commit exists."
             exit 0
           fi
-          gh release create "$tag" \
-            dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip \
-            --target "$RELEASE_SHA" \
-            --title "Zen QuickFiles $tag" \
-            --prerelease \
-            --notes "See README.md for current features, privacy and compatibility limits. Automated build and representative Chromium regression checks passed. Manual private-window and live site testing and Firefox signing remain pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # Promote an already-published, complete prerelease in place.
+            # Do not replace its original tested assets or move its tag.
+            gh release view "$tag" --json assets,isDraft > /tmp/qf-release.json
+            python3 -c 'import json; r=json.load(open("/tmp/qf-release.json")); assert not r["isDraft"], "Refusing to publish an unexpected draft"; a={x["name"]:x["size"] for x in r["assets"]}; assert all(a.get("zen-quickfiles-"+b+".zip",0)>0 for b in ("chromium","firefox")), "Existing release is missing browser packages"'
+            gh release edit "$tag" --prerelease=false --latest
+          else
+            # Do not attach packages built from a different commit to an existing tag.
+            tagged_sha="$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)"
+            if [ -z "$tagged_sha" ]; then
+              tagged_sha="$(git ls-remote origin "refs/tags/$tag" | cut -f1)"
+            fi
+            if [ -n "$tagged_sha" ] && [ "$tagged_sha" != "$RELEASE_SHA" ]; then
+              echo "Existing tag points to a different commit; increment the version."
+              exit 1
+            fi
+            gh release create "$tag" \
+              dist/zen-quickfiles-chromium.zip dist/zen-quickfiles-firefox.zip \
+              --target "$RELEASE_SHA" \
+              --title "Zen QuickFiles $tag" \
+              --latest \
+              --notes "See README.md for current features, privacy and compatibility limits. Automated build and representative Chromium regression checks passed. Manual private-window and live site testing and Firefox signing remain pending. Chromium: extract and load unpacked. Firefox: extract and load manifest.json temporarily via about:debugging."
+          fi
+          gh release view "$tag" --json tagName,isPrerelease,isDraft,url,assets --jq '{tagName,isPrerelease,isDraft,url,assets:[.assets[].name]}'
+          latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          test "$latest" = "$tag"
+          echo "Verified latest release: $latest"
