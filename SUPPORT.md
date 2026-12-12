@@ -23,3 +23,6 @@ See the README for the optional Windows Python updater and one-time scheduled ta
 
 ## Customization
 If a custom theme is difficult to read, disable it in Settings or use Reset display. Reset display retains shortcut choices and upload presets; use the separate shortcut and preset controls to change those. Saved upload presets contain search terms, not file contents, and applying one clears the current selection. Private windows do not load stored presets.
+
+## Large libraries
+When more than 80 files are revealed, the picker mounts only nearby rows. The page counter counts revealed files rather than DOM nodes. Search still covers all available metadata. A snapshot can expire or be evicted under memory pressure; reopen or refresh to rebuild it. No permanent file index is stored.

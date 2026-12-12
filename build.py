@@ -40,6 +40,7 @@ for browser in ("chromium", "firefox"):
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(ROOT / "extension", output)
+    shutil.copyfile(ROOT / "LICENSE", output / "LICENSE")
     shutil.copyfile(WASM, output / "core.wasm")
     generate_icons(output / "icons")
     panel = output / "panel.js"
@@ -69,6 +70,7 @@ for browser in ("chromium", "firefox"):
     with ZipFile(archive) as z:
         assert z.testzip() is None
         assert "manifest.json" in z.namelist() and "core.wasm" in z.namelist()
+        assert z.read("LICENSE") == (ROOT / "LICENSE").read_bytes()
         packaged = json.loads(z.read("manifest.json"))
         assert packaged["version"] == base["version"]
         assert packaged["incognito"] == ("split" if browser == "chromium" else "spanning")

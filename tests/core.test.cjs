@@ -243,3 +243,20 @@ test('advanced customization normalizes imported data and preserves legacy order
  assert.equal(C.shortcutMatches({key:'Enter',repeat:true},'enter'),false);
  assert.equal(C.shortcutMatches({key:'f',altKey:true},'off'),false);
 });
+
+test('virtual row windows stay bounded and cover the first and last rows',()=>{
+ const top=C.virtualWindow(10000,4,100,8,0,600);
+ assert.equal(top.start,0);assert.ok(top.end<=40);assert.ok(top.bottom>0);
+ const middle=C.virtualWindow(10000,4,100,8,100000,600);
+ assert.ok(middle.start>0&&middle.end-middle.start<=56);
+ const end=C.virtualWindow(10001,4,100,8,1e9,600);
+ assert.equal(end.end,10001);assert.equal(end.bottom,0);
+ assert.deepEqual(C.virtualWindow(0,1,100,8,0,600),{start:0,end:0,top:0,bottom:0});
+});
+test('metadata index preserves exact-first and typed search across a large library',()=>{
+ const files=Array.from({length:20000},(_,i)=>({id:i,name:'asset-'+i+'.png',relative:'Library/asset-'+i+'.png',type:'image/png',time:i,size:1024}));
+ const index=C.metadataIndex();
+ for(const query of ['asset-19999','assset-19999','ext:png size:>100b','Library','not-a-match']){
+   assert.deepEqual(C.searchItems(files,query,index).map(x=>x.id),C.searchItems(files,query).map(x=>x.id));
+ }
+});

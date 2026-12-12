@@ -129,17 +129,44 @@
     let i=0,j=0,skips=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;}else if(++skips>1)return false;else j++;}
     return true;
   }
-  function searchItems(items,query){
-    const exact=items.filter(searchFilter(query));
+  // Build normalized metadata lazily, once per snapshot. Keep file bytes and
+  // decoded thumbnails out of this index. Typed filters retain their semantics.
+  function metadataIndex(){
+    const entries=new WeakMap();
+    return item=>{
+      let value=entries.get(item);
+      if(!value){
+        const text=String(item.relative||item.name||'').toLowerCase();
+        value={text,words:null};
+        entries.set(item,value);
+      }
+      return value;
+    };
+  }
+  function searchItems(items,query,index=null){
+    const normalized=String(query||'').trim().toLowerCase();
+    if(!normalized)return items.slice();
+    const typed=/(?:^|\s)(type|ext|folder|size|before|after):/.test(normalized);
+    const exact=index&&!typed?items.filter(x=>index(x).text.includes(normalized)):items.filter(searchFilter(query));
     if(exact.length)return exact;
     const q=String(query||'').trim().toLowerCase();
     if(!/^[\p{L}\p{N}][\p{L}\p{N} _.-]{3,79}$/u.test(q)||!/\p{L}/u.test(q))return exact;
     const words=q.split(/[\s_.-]+/).filter(Boolean);
     if(words.length>6)return exact;
     return items.filter(item=>{
-      const parts=String(item.relative||item.name).toLowerCase().slice(0,1024).split(/[\s/_.-]+/).filter(Boolean);
+      const record=index?index(item):null;
+      const parts=record?(record.words||(record.words=record.text.slice(0,1024).split(/[\s/_.-]+/).filter(Boolean))):String(item.relative||item.name).toLowerCase().slice(0,1024).split(/[\s/_.-]+/).filter(Boolean);
       return words.every(w=>parts.some(p=>p.includes(w)||(w.length>=4&&fuzzyWord(w,p))));
     });
+  }
+  // Window geometry is independent of DOM and works for both list/grid rows.
+  function virtualWindow(count,columns,rowHeight,gap,top,viewport,overscan=3){
+    if(count<=0)return {start:0,end:0,top:0,bottom:0};
+    columns=Math.max(1,Math.floor(columns));rowHeight=Math.max(1,rowHeight);gap=Math.max(0,gap);
+    const step=rowHeight+gap,rows=Math.ceil(count/columns);
+    const first=Math.min(rows-1,Math.max(0,Math.floor(top/step)-overscan));
+    const last=Math.min(rows,Math.max(first+1,Math.ceil((top+viewport)/step)+overscan));
+    return {start:first*columns,end:Math.min(count,last*columns),top:first*step,bottom:(rows-last)*step};
   }
   function collectionMatch(item,category){
     if(category==='all')return true;
@@ -258,5 +285,5 @@
     }
     return {files:within,children:[...children].sort((a,b)=>collator.compare(a,b))};
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup,normalizeTheme,normalizeShortcuts,shortcutMatches,sectionKeys,normalizePresets,themePalette,SHORTCUTS};
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup,normalizeTheme,normalizeShortcuts,shortcutMatches,sectionKeys,normalizePresets,themePalette,SHORTCUTS,metadataIndex,virtualWindow};
 })();

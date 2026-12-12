@@ -35,7 +35,7 @@ A fast, local-first file picker for your browser. Find clipboard images, favorit
 | 📁 | Folders | Connect up to six folders; browse subfolders with breadcrumbs and discover conventional Downloads locations when authorized. |
 | ⬇️ | Downloads | Browse recent completed downloads; refresh without closing the picker. |
 | 🔍 | Smart search | Exact-first typo-tolerant search, metadata filters, and opt-in all-folder search. |
-| ⚡ | Progressive loading | Start with ten files per section; choose 20, 30 or 50 if preferred. |
+| ⚡ | Progressive loading | Start with 10–50 files per page; large expanded sections virtualize rows near the viewport. |
 | 🎨 | Glass interface | Dark, Light and System themes, custom colors, blur, opacity, corner radius, grid/list layouts and density controls. |
 | 🖱️ | File actions | Right-click a file to preview, select, pin, rename a cached copy or remove it; locate downloads. |
 | 🔒 | Privacy | Local file storage, temporary private history and optional permissions. |
@@ -103,6 +103,13 @@ Rollback disables the scheduled task to avoid immediately reinstalling the newer
 - **Folders:** Choose Manage folders to connect a read-only folder. Chromium may require **Allow access to file URLs** in extension details and **Enable download file access** in toolbar Settings. Custom locations may require manual connection.
 - **Settings:** Change appearance, page size, ordering, quick attach and automatic capture. Export or import appearance and behavior preferences only (no files, paths or website exclusions).
 - **Website preferences:** Disable QuickFiles from an in-page Settings dialog; re-enable all sites in toolbar Settings.
+
+### Built for large libraries
+
+- Searches reuse session-local metadata and sorted views; only requested pages cross the extension messaging boundary.
+- After more than 80 files are revealed in a section, only nearby rows are mounted. Scroll and use the arrow keys to reach other revealed files; Home and End jump within the expanded section. Show more and Show less work as before.
+- Folder thumbnails and download icons load when visible, with at most two preview requests in flight. No permanent metadata index or new permission is required.
+- Older snapshots can expire or be evicted under memory pressure. The active library is not truncated by the snapshot budget; the browser's Downloads API and local directory indexes still supply full metadata lists. Existing file-size, folder-depth and directory-index limits remain.
 
 ### Make QuickFiles yours
 

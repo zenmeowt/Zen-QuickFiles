@@ -191,7 +191,7 @@ const iconCache=new Map(), ICON_TTL=60000;
 async function downloadIcon(x,privateMode){
   const key=String(privateMode)+':'+x.id+':'+x.name+':'+x.time;
   const hit=iconCache.get(key);
-  if(hit&&Date.now()-hit.time<ICON_TTL)return hit.promise;
+  if(hit&&Date.now()-hit.time<ICON_TTL){iconCache.delete(key);iconCache.set(key,hit);return hit.promise;}
   const promise=(async()=>{
     try{
       const v=await api.downloads.getFileIcon(x.id,{size:32});
@@ -296,7 +296,9 @@ async function previewIndex(url,privateMode){
 api.runtime.onInstalled.addListener(()=>{if(!api.extension?.inIncognitoContext)globalThis.QFFolder?.cleanup().catch(()=>{});});
 // Metadata snapshots are scoped to a picker, tab/frame and private mode.
 // Full metadata is needed for global sort/search; only requested pages cross IPC.
-const listings=new Map(), LIST_TTL=180000, MAX_LISTINGS=12;
+const listings=new Map(), LIST_TTL=180000, MAX_LISTINGS=12, MAX_INDEX_ROWS=100000;
+// Session-scoped indexes are never persisted. The row budget evicts older
+// snapshots, not files from the current library.
 // A worker restart must never accidentally reuse a former snapshot identity.
 function listingKey(m,scope,source){
   if(typeof m.session!=='string'||!/^[a-f0-9]{32}$/.test(m.session))throw Error('Invalid picker session');
@@ -305,6 +307,10 @@ function listingKey(m,scope,source){
 function dropListing(key){
   const entry=listings.get(key);if(!entry)return;
   entry.cancelled=true;clearTimeout(entry.timer);listings.delete(key);
+}
+function enforceIndexBudget(key){
+  let rows=0;for(const item of listings.values())rows+=item.rows||0;
+  for(const [other,item] of listings){if(rows<=MAX_INDEX_ROWS)break;if(other===key||!item.rows)continue;rows-=item.rows;dropListing(other);}
 }
 function touchListing(key,entry){
   clearTimeout(entry.timer);
@@ -325,7 +331,7 @@ async function filePage(m,privateMode,scope,source){
   if(m.offset>0&&(!entry||m.snapshot!==entry.id))return {restart:true};
   if(!entry){
     while(listings.size>=MAX_LISTINGS)dropListing(listings.keys().next().value);
-    entry={id:crypto.randomUUID(),cancelled:false,connection:m.connection,global:mode};
+    entry={id:crypto.randomUUID(),cancelled:false,connection:m.connection,global:mode,index:C.metadataIndex(),views:new Map(),rows:0};
     const current=entry;
     entry.promise=(async()=>{
       if(source==='download')return {files:await downloads(privateMode)};
@@ -342,7 +348,7 @@ async function filePage(m,privateMode,scope,source){
         choices.push({id:record.id,name:record.name||record.handle?.name||'Folder'});
         try{
           const result=await QFFolder.list(services,record.id);
-          if(result.status==='connected'){files.push(...result.files);verified.push(record.id);limited||=result.limited;}
+          if(result.status==='connected'){for(const file of result.files)files.push(file);verified.push(record.id);limited||=result.limited;}
           else limited=true;
         }catch(e){if(current.cancelled)throw e;limited=true;}
       }
@@ -353,6 +359,7 @@ async function filePage(m,privateMode,scope,source){
   touchListing(key,entry);
   const result=await entry.promise;
   if(entry.cancelled)throw Error('File listing cancelled.');
+  entry.rows=result.files.length;enforceIndexBudget(key);
   if(source==='folder-file'&&result.status==='connected'&&globalThis.QFFolder){
     for(const connection of result.global?result.verified:[result.connection]){
     if(!connection)continue;
@@ -371,15 +378,30 @@ async function filePage(m,privateMode,scope,source){
   const folderPath=source==='folder-file'&&typeof m.folderPath==='string'?m.folderPath.slice(0,4096):'';
   const filterKey=JSON.stringify([query,accept,category,sort,recent,m.recentOnly===true,folderPath]);
   if(entry.filterKey!==filterKey){
-    const browse=source==='folder-file'&&!result.global?C.folderBrowse(result.files,folderPath):{files:result.files,children:[]};
-    entry.children=browse.children;
-    const eligible=browse.files.filter(x=>C.collectionMatch(x,category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id)));
-    const found=C.smartSort(C.searchItems(eligible,query),sort,recent,source);
-    if(recentMap)found.sort((a,b)=>recentMap.get(b.id)-recentMap.get(a.id));
+    // Cache one sorted/filter-only view per listing; typing changes the search
+    // subset without repeatedly sorting the full library. Keep a tiny LRU of
+    // query results, bounded by total rows rather than an unbounded query cache.
+    const viewKey=JSON.stringify([accept,category,sort,recent,m.recentOnly===true,folderPath]);
+    if(entry.viewKey!==viewKey){
+      const browse=source==='folder-file'&&!result.global?C.folderBrowse(result.files,folderPath):{files:result.files,children:[]};
+      entry.children=browse.children;
+      const eligible=browse.files.filter(x=>C.collectionMatch(x,category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id)));
+      entry.view=C.smartSort(eligible,sort,recent,source);
+      if(recentMap)entry.view.sort((a,b)=>recentMap.get(b.id)-recentMap.get(a.id));
+      entry.viewKey=viewKey;entry.views.clear();
+    }
+    let found=entry.views.get(query);
+    if(!found){
+      found=query.trim()?C.searchItems(entry.view,query,entry.index):entry.view;
+      if(query.trim()&&found.length<=20000){
+        entry.views.set(query,found);
+        while(entry.views.size>3||[...entry.views.values()].reduce((n,x)=>n+x.length,0)>20000)entry.views.delete(entry.views.keys().next().value);
+      }
+    }else{entry.views.delete(query);entry.views.set(query,found);}
     entry.filterKey=filterKey;entry.matches=found;
   }
   const matches=entry.matches,total=matches.length,rows=matches.slice(m.offset,m.offset+C.normalizePrefs({pageSize:m.pageSize}).pageSize);
-  const files=source==='download'?await Promise.all(rows.map(async x=>({...x,thumb:m.previews===false?null:await downloadIcon(x,privateMode)}))):rows;
+  const files=source==='download'&&m.lazyIcons!==true?await Promise.all(rows.map(async x=>({...x,thumb:m.previews===false?null:await downloadIcon(x,privateMode)}))):rows;
   if(entry.cancelled)throw Error('File listing cancelled.');
   touchListing(key,entry);
   const {files:all,...status}=result;
@@ -415,6 +437,11 @@ async function handle(m,privateMode=false,scope='',sender=null) {
   }
   switch(m?.op){
     case 'download-page': return filePage(m,privateMode,scope,'download');
+    case 'download-icon': {
+      const d=await findDownload(m.id,privateMode);
+      if(d.exists===false)return null;
+      return downloadIcon({id:d.id,name:C.name(d.filename),time:Date.parse(d.endTime||d.startTime)||0},privateMode);
+    }
     case 'folder-page': return filePage(m,privateMode,scope,'folder-file');
     case 'listing-close':
       for(const source of ['download','folder-file'])dropListing(listingKey(m,scope,source));

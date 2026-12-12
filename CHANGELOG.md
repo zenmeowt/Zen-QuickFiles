@@ -1,5 +1,13 @@
 # Zen QuickFiles changelog
 
+## 1.4.0 — Performance & Optimization II
+- Session-scoped metadata indexes and reusable sorted views; bounded exact/fuzzy query cache, with typed filters preserved.
+- Virtualized rows once an expanded file section exceeds 80 entries. Existing page sizes, Show more/less, selected files, keyboard navigation and search remain available.
+- Viewport-driven download icons and folder thumbnails, two concurrent preview requests and bounded LRU caches.
+- Bounded parallel metadata reads for live folder scans; processed directory handles released during traversal.
+- Snapshot memory-pressure eviction (100,000 rows across retained snapshots, never truncating the active library); immediate picker cleanup on close.
+- MIT license included in both extension packages. No new permissions or storage migration.
+
 ## 1.3.0 — Advanced Customization
 - Custom background and accent colors, glass blur and opacity, corner radius, and adaptive foreground colors.
 - Configurable search, preview, file-action and attach shortcuts inside the open picker.

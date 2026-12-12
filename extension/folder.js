@@ -113,11 +113,20 @@
     }
     if(!record?.handle||await record.handle.queryPermission({mode:'read'})!=='granted')return {...status,status:'permission',files:[],limited:false};
     const files=[];let visited=0,limited=false;
+    const pending=[];
+    async function flush(){
+      if(!pending.length)return;
+      const batch=pending.splice(0);const results=await Promise.all(batch.map(async({handle,parts,name})=>{
+        try{const file=await handle.getFile();return {id:JSON.stringify([record.id,parts,file.lastModified,file.size]),name,type:file.type||C.mime(name),size:file.size,time:file.lastModified,relative:parts.join('/'),folderName:status.name,thumb:null};}catch{return null;}
+      }));
+      if(cancelled())throw Error('Folder scan cancelled.');
+      for(const item of results)if(item)files.push(item);
+    }
     // Breadth-first traversal prioritizes the selected folder over nested folders.
     const queue=[{dir:record.handle,path:[],depth:0}];
     for(let index=0;index<queue.length;index++){
       if(cancelled())throw Error('Folder scan cancelled.');
-      const {dir,path,depth}=queue[index];
+      const {dir,path,depth}=queue[index];queue[index]=null;
       try{
         for await(const [name,handle] of dir.entries()){
           if(cancelled())throw Error('Folder scan cancelled.');
@@ -130,10 +139,8 @@
           if(handle.kind!=='file')continue;
           // Incomplete browser transfers and common temporary files are not upload candidates.
           if(/\.(crdownload|part|tmp)$/i.test(name))continue;
-          try{
-            const file=await handle.getFile(), parts=[...path,name];
-            files.push({id:JSON.stringify([record.id,parts,file.lastModified,file.size]),name,type:file.type||C.mime(name),size:file.size,time:file.lastModified,relative:parts.join('/'),folderName:status.name,thumb:null});
-          }catch{}
+          pending.push({handle,parts:[...path,name],name});
+          if(pending.length>=8)await flush();
         }
       }catch(e){
         if(cancelled())throw Error('Folder scan cancelled.');
@@ -141,6 +148,7 @@
         limited=true;
       }
     }
+    await flush();
     if(cancelled())throw Error('Folder scan cancelled.');
     files.sort((a,b)=>b.time-a.time||a.relative.localeCompare(b.relative));
     if(!await get(record.id))return {status:'disconnected',name:'',files:[],limited:false,choices};

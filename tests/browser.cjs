@@ -616,6 +616,43 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: all four file sections paginate independently and search includes hidden pages; custom shortcut, saved preset, selection clearing and persistence');
+  // Expand a real 275-file OPFS folder beyond the virtualization threshold.
+  await page.locator('#custom').click();await host.waitFor({state:'visible'});
+  await waitNodes(n=>attr(n,'data-qf-preset-use')==='Folder workflow');
+  await page.keyboard.press('Alt+f');await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+  await clickControl('data-qf-settings');await clickControl('data-qf-option','pageSize:50');
+  await clickControl('data-qf-settings-close');await waitCount('folder-file',50);
+  async function virtualState(){
+    return geometry(await panelNode(),String(function(){
+      const grid=this.querySelector('#qf-section-folder-file'),nodes=[...grid.querySelectorAll('.tile')];
+      return {loaded:Number(grid.dataset.loaded),virtual:grid.dataset.virtual==='true',mounted:nodes.length,first:nodes[0]?.getAttribute('aria-label'),last:nodes.at(-1)?.getAttribute('aria-label')};
+    }));
+  }
+  async function waitLoaded(count){
+    for(let i=0;i<120;i++){const value=await virtualState();if(value.loaded===count&&value.virtual&&value.mounted>0&&value.mounted<count)return value;await page.waitForTimeout(100);}
+    throw Error('Virtualization did not settle: '+JSON.stringify(await virtualState()));
+  }
+  await clickControl('data-qf-show-more','folder-file');await waitLoaded(100);
+  await clickControl('data-qf-show-more','folder-file');await waitLoaded(150);
+  await geometry(await panelNode(),String(function(){
+    const grid=this.querySelector('#qf-section-folder-file'),scroll=this.querySelector('.main-scroll');
+    scroll.scrollTop+=grid.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
+    return true;
+  }));
+  const first=(await waitNodes(n=>attr(n,'aria-label')==='folder-000.txt'&&attr(n,'data-qf-index')==='0'))[0];
+  await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:first.nodeId});await clickNode(first);
+  assert.equal(attr((await waitNodes(n=>attr(n,'aria-label')==='folder-000.txt'&&attr(n,'data-qf-index')==='0'))[0],'aria-pressed'),'true');
+  await page.keyboard.press('End');
+  await waitNodes(n=>attr(n,'aria-label')==='folder-149.txt'&&attr(n,'data-qf-index')==='149');
+  const last=await virtualState();
+  assert.ok(last.mounted<60&&last.last==='folder-149.txt','Virtual window did not move to end: '+JSON.stringify(last));
+  await page.keyboard.press('Home');
+  const returned=(await waitNodes(n=>attr(n,'aria-label')==='folder-000.txt'&&attr(n,'data-qf-index')==='0'))[0];
+  assert.equal(attr(returned,'aria-pressed'),'true','Virtualization lost an off-screen selection');
+  await clickControl('data-qf-show-less','folder-file');await waitCount('folder-file',50);
+  assert.equal((await virtualState()).virtual,false);
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: 150 revealed folder files, bounded virtual rows, Home/End navigation, off-screen selection and Show less');
 
  }finally{
   if(context)await context.close();
