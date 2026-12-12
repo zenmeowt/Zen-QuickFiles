@@ -477,8 +477,15 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
       if(first.id!==duplicate.id||first.name!==duplicate.name||first.time!==duplicate.time)throw Error('Automatic duplicate capture replaced existing history metadata');
       await send('history-manage',{id:first.id,action:'delete'});
       const file=await send('cache',{name:'favorite-fixture.txt',type:'text/plain',data:'YWJj'});
-      await send('history-manage',{id:file.id,action:'pin'});
+      const other=await send('cache',{name:'bulk-fixture.txt',type:'text/plain',data:'ZGVm'});
+      if(await send('history-bulk',{ids:[file.id,other.id],action:'pin'})!==2)throw Error('Bulk pin failed');
+      await send('history-manage',{id:file.id,action:'group',name:'Design'});
       await send('remember',{items:[{source:'cached',id:file.id}]});
+      await send('remember',{items:[{source:'cached',id:file.id}]});
+      const check=await send('list');
+      if(!check.files.some(x=>x.id===file.id&&x.group==='Design')||!check.recent.some(x=>x.id===file.id&&x.count===2))throw Error('Group or usage count missing');
+      await send('history-bulk',{ids:[other.id],action:'unpin'});
+      await send('history-bulk',{ids:[other.id],action:'delete'});
       const before=await send('list');
       await send('clear');
       const kept=await send('cached',{id:file.id});
@@ -546,9 +553,17 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal(await geometry(await panelNode(),String(function(){return this.getRootNode().activeElement===this.querySelector('input[type=search]');})),true,'Search shortcut lost focus after pagination');
   await page.keyboard.type('download-64');
   assert.equal((await waitCount('download',1)).first,'download-64.txt');
+  await page.keyboard.press('Control+a');await page.keyboard.type('downlaod-64');
+  assert.equal((await waitCount('download',1)).first,'download-64.txt','Typo tolerant search failed');
   await page.keyboard.press('Control+a');await page.keyboard.type('folder-274');
   assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');
   await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+  await waitCount('download',10);await waitCount('folder-file',10);
+  await page.keyboard.press('Control+f');await page.keyboard.type('page-12.txt');
+  await page.keyboard.press('ArrowDown');await page.keyboard.press('Alt+p');
+  await waitNodes(n=>attr(n,'class')==='preview-text'&&attr(n,'hidden')===undefined);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+f');await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
   await waitCount('download',10);await waitCount('folder-file',10);
   // A manual download refresh must observe changes rather than reuse its old snapshot.
   await folderWorker.evaluate(()=>{downloads=async()=>[{id:2000,name:'fresh-download.txt',type:'text/plain',size:1,time:999,thumb:null}];});

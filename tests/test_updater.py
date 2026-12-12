@@ -47,3 +47,31 @@ class UpdaterTests(unittest.TestCase):
                      self.package(permissions=["storage","tabs"]),self.package(version="1.3.0")):
             with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
                 updater.extract_checked(data,Path(tmp),{"permissions":["storage"]},"1.2.0")
+
+    def test_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            updater.record_status(home, "deferred", "Browser running")
+            updater.record_status(home, "current", "1.2.0")
+            result = json.loads((home / "status.json").read_text())
+            self.assertEqual(result["state"], "current")
+            self.assertEqual(result["message"], "1.2.0")
+            self.assertFalse((home / "status.tmp").exists())
+
+    def test_rollback_and_deferred_update(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "QuickFiles"
+            backup = Path(tmp) / "QuickFiles.backup-1.1.0-123"
+            folder.mkdir()
+            backup.mkdir()
+            updater.extract_checked(self.package("1.2.0"), folder, {"permissions":["storage"]}, "1.2.0")
+            updater.extract_checked(self.package("1.1.0"), backup, {"permissions":["storage"]}, "1.1.0")
+            with patch.object(updater, "browsers_running", return_value=True):
+                self.assertEqual(updater.update(folder)[0], "deferred")
+                with self.assertRaises(ValueError):
+                    updater.restore_backup(folder, backup)
+            with patch.object(updater, "browsers_running", return_value=False):
+                self.assertEqual(updater.restore_backup(folder, backup), "1.1.0")
+            self.assertEqual(updater.manifest(folder)["version"], "1.1.0")
+            self.assertEqual(len(list(Path(tmp).glob("QuickFiles.backup-1.2.0-*"))), 1)

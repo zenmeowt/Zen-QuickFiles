@@ -191,3 +191,17 @@ test('folder navigation scopes a metadata index without truncating descendants',
  assert.deepEqual(C.folderBrowse(files,'Design').files.map(x=>x.name),['b.txt','c.txt']);
  assert.deepEqual(C.folderBrowse(files,'Design').children,['Assets']);
 });
+
+test('smart search keeps exact and typed filters strict, supports typos',()=>{
+ const files=[{name:'screenshot.png',type:'image/png',size:50,time:1},{name:'screen.zip',type:'application/zip',size:20,time:2}];
+ assert.deepEqual(C.searchItems(files,'screeshot').map(x=>x.name),['screenshot.png']);
+ assert.deepEqual(C.searchItems(files,'screen.zip').map(x=>x.name),['screen.zip']);
+ assert.equal(C.searchItems(files,'ext:pnng').length,0);
+ assert.equal(C.collectionMatch(files[0],'screenshots'),true);
+ assert.equal(C.collectionMatch(files[1],'archive'),true);
+ assert.equal(C.validGroup(' Work '),'Work');
+ assert.equal(C.collectionMatch({favorite:true,group:'Work'},'group:Work'),true);
+ assert.equal(C.smartSort(files,'smart',[{id:1,source:'cached',count:8,time:Date.now()}],'cached').length,2);
+ const ranked=C.smartSort([{id:1,name:'a',time:1},{id:2,name:'b',time:2}],'smart',[{id:1,source:'cached',count:8,time:Date.now()}],'cached');
+ assert.equal(ranked[0].id,1);
+});

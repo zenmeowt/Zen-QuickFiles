@@ -1,5 +1,13 @@
 # Zen QuickFiles changelog
 
+## 1.2.0 — Intelligent File Management
+- Exact-first typo-tolerant filename search and optional Smart ranking from recent attachment frequency and recency.
+- Opt-in all-folder search, metadata-based smart collections, and named groups for cached favorites.
+- Atomic bulk pin, unpin and deletion; bounded on-demand SHA-256 duplicate comparison.
+- Text and browser-supported audio/video previews, modification time and image dimensions.
+- Update-check timestamp, installed-version notes, Windows updater diagnostics and explicit rollback.
+- Windows CI tests for updater logic. No continuous clipboard polling, embedded PDF renderer or new permissions.
+
 ## 1.1.0 — Smart Workflow
 - Manifest-derived version labels, optional public GitHub update checks and a Windows unpacked updater.
 - Grouped Settings, four accents, adjustable page sizes, section priority, preference backup and storage summaries.

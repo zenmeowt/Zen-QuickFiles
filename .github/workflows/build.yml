@@ -55,9 +55,19 @@ jobs:
           path: dist/SHA256SUMS.txt
           if-no-files-found: error
 
+  windows-updater:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Windows updater unit and filesystem tests
+        run: python -m unittest discover -s tests -p 'test_*.py'
+
   release:
     name: Publish tested release
-    needs: build
+    needs: [build, windows-updater]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
@@ -134,9 +144,8 @@ jobs:
           echo "Verified all published releases are regular releases."
           gh release view "$tag" --json tagName,isPrerelease,isDraft,url,assets --jq '{tagName,isPrerelease,isDraft,url,assets:[.assets[].name]}'
           gh release view "$tag" --json assets --jq '.assets[].name' > /tmp/qf-assets.txt
-          if [ "$version" = "1.0.0" ] || [ "$version" = "1.1.0" ]; then
-            grep -Fxq SHA256SUMS.txt /tmp/qf-assets.txt
-          fi
+          grep -Fxq SHA256SUMS.txt /tmp/qf-assets.txt
+          grep -Fxq update_quickfiles.py /tmp/qf-assets.txt
           latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
           test "$latest" = "$tag"
           echo "Verified latest release: $latest"

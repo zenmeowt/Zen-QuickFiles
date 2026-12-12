@@ -115,10 +115,37 @@ def browsers_running():
     output = subprocess.check_output(["tasklist", "/FO", "CSV", "/NH"], text=True, errors="replace")
     return any(row and row[0].casefold() in BROWSERS for row in csv.reader(output.splitlines()))
 
+def record_status(home, state, message):
+    """Bounded local diagnostics; do not include filenames from file history."""
+    record = {"state": state, "message": str(message)[:500], "checked": int(time.time())}
+    target = home / "status.json"
+    temp = home / "status.tmp"
+    temp.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    temp.replace(target)
+
+def restore_backup(folder, backup):
+    if browsers_running():
+        raise ValueError("Close supported Chromium browsers before rolling back")
+    backup = selected_folder(backup)
+    if backup.parent != folder.parent or not re.fullmatch(re.escape(folder.name) + r"\.backup-\d+\.\d+\.\d+-\d+", backup.name):
+        raise ValueError("Choose a backup created next to this extension folder")
+    current = manifest(folder)
+    previous = manifest(backup)
+    if version(previous["version"]) >= version(current["version"]):
+        raise ValueError("Choose an older backup")
+    saved = folder.with_name(folder.name + ".backup-" + current["version"] + "-" + str(time.time_ns()))
+    folder.rename(saved)
+    try:
+        backup.rename(folder)
+    except BaseException:
+        saved.rename(folder)
+        raise
+    return previous["version"]
+
 def update(folder):
     if browsers_running():
         print("Browsers running; update deferred.")
-        return
+        return "deferred", "Supported Chromium browser is running."
     old = manifest(folder)
     release = json.loads(download(API, 1024 * 1024))
     tag = release.get("tag_name", "")
@@ -127,7 +154,7 @@ def update(folder):
     latest = tag[1:]
     if version(latest) <= version(old["version"]):
         print("Already up to date:", old["version"])
-        return
+        return "current", old["version"]
     base = REPO + "/releases/download/" + tag + "/"
     sums = download(base + "SHA256SUMS.txt", 65536)
     package = download(base + ASSET, MAX_ZIP)
@@ -138,7 +165,7 @@ def update(folder):
         extract_checked(package, stage, old, latest)
         if browsers_running() or manifest(folder)["version"] != old["version"]:
             print("Browser started or folder changed; update deferred.")
-            return
+            return "deferred", "Browser started or extension folder changed."
         folder.rename(backup)
         try:
             stage.rename(folder)
@@ -146,6 +173,7 @@ def update(folder):
             backup.rename(folder)
             raise
         print("Updated to", latest, "; previous version retained at", backup)
+        return "updated", latest
     finally:
         if stage.exists():
             shutil.rmtree(stage)
@@ -156,9 +184,17 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--install", action="store_true", help="Opt in to a two-hour user scheduled task")
     modes.add_argument("--uninstall", action="store_true", help="Remove the scheduled task")
+    modes.add_argument("--status", action="store_true", help="Display last updater status")
+    modes.add_argument("--rollback", metavar="BACKUP", help="Restore a specific older backup; disables automatic updates first")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("The scheduler and browser-process guard support Windows only")
+    home = Path(os.environ["LOCALAPPDATA"]) / "ZenQuickFilesUpdater"
+    home.mkdir(parents=True, exist_ok=True)
+    if args.status:
+        path = home / "status.json"
+        print(path.read_text(encoding="utf-8") if path.exists() else "No update checks recorded.")
+        return
     if args.uninstall:
         subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], check=True)
         print("Automatic updater task removed.")
@@ -166,8 +202,6 @@ def main():
     if not args.folder:
         parser.error("--folder is required")
     folder = selected_folder(args.folder)
-    home = Path(os.environ["LOCALAPPDATA"]) / "ZenQuickFilesUpdater"
-    home.mkdir(parents=True, exist_ok=True)
     if home.resolve() == folder or folder in home.resolve().parents:
         raise ValueError("Updater must be outside the extension directory")
     if args.install:
@@ -191,7 +225,18 @@ def main():
             print("Another updater is already running.")
             return
         try:
-            update(folder)
+            try:
+                if args.rollback:
+                    subprocess.run(["schtasks", "/Change", "/TN", TASK, "/DISABLE"], check=True)
+                    restored = restore_backup(folder, args.rollback)
+                    record_status(home, "rolled-back", restored + " (automatic task disabled)")
+                    print("Restored", restored, "; automatic updates disabled.")
+                else:
+                    state, message = update(folder)
+                    record_status(home, state, message)
+            except Exception as error:
+                record_status(home, "failed", str(error))
+                raise
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

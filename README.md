@@ -33,12 +33,14 @@ A fast, local-first file picker for your browser. Find clipboard images, favorit
 | ⭐ | Favorites | Pin important cached files so normal history eviction keeps them. |
 | 📁 | Folders | Connect up to six folders; browse subfolders with breadcrumbs and discover conventional Downloads locations when authorized. |
 | ⬇️ | Downloads | Browse recent completed downloads; refresh without closing the picker. |
-| 🔍 | Smart search | Find files by name, type, extension, folder, size or date. |
+| 🔍 | Smart search | Exact-first typo-tolerant search, metadata filters, and opt-in all-folder search. |
 | ⚡ | Progressive loading | Start with ten files per section; choose 20, 30 or 50 if preferred. |
 | 🎨 | Glass interface | Dark, Light and System themes, four accent colors, grid/list layouts and density controls. |
 | 🖱️ | File actions | Right-click a file to preview, select, pin, rename a cached copy or remove it; locate downloads. |
 | 🔒 | Privacy | Local file storage, temporary private history and optional permissions. |
 | ⚙️ | Workflow | Optional double-click attach, drag-and-drop into history, preference backup and website exclusions. |
+| 🗂️ | Collections | Automatic categories, named favorite groups and bulk management. |
+| 🔎 | Rich previews | Images, bounded plain text and supported audio/video; file metadata for other formats. |
 
 ## 🚀 Quick start
 
@@ -76,6 +78,14 @@ Replace the example path with the exact existing unpacked extension folder. The 
 py -3 update_quickfiles.py --uninstall
 ```
 
+**Updater diagnostics and rollback:** Download the current updater script once and repeat the install command to upgrade the scheduled helper itself (the previous helper is not self-updating). Use `py -3 update_quickfiles.py --status` to inspect its last result. To restore an older backup, close supported browsers and run:
+
+```powershell
+py -3 update_quickfiles.py --folder "C:\Path\To\QuickFiles" --rollback "C:\Path\To\QuickFiles.backup-1.1.0-123"
+```
+
+Rollback disables the scheduled task to avoid immediately reinstalling the newer release; repeat `--install` to re-enable it. Backups are retained intentionally; remove old backup directories manually after verifying you no longer need them.
+
 **In the extension:** Settings → About and updates displays the installed version. Enable the optional GitHub update access once in the toolbar popup; future picker openings can check for updates (cached for six hours, no continuous polling). The version checker does not install executable code. Browser-store versions, if published, use the browser's native update mechanism. No store listing is claimed here.
 
 ## 🧭 Using QuickFiles
@@ -83,7 +93,11 @@ py -3 update_quickfiles.py --uninstall
 - **Attach:** Select one or more compatible files, then press **Attach**. For unsupported sites, use **Browse files** to open the native picker.
 - **Clipboard:** Copy a file or image, open the picker, or press `Ctrl+V`. Text is not stored. Clipboard access depends on browser support.
 - **Favorites:** Right-click a cached file or use Manage history to pin or unpin it.
-- **Duplicate hints:** Matching names and byte sizes among displayed files are marked as possible duplicates. This is not a content comparison; cached clipboard deduplication uses hashes.
+- **Duplicate hints:** Matching names and byte sizes among displayed files are marked as possible duplicates. Right-click to compare one matching pair on demand using SHA-256 (8 MiB per file). Cached clipboard deduplication continues to use hashes.
+- **Smart collections:** Open Collections to filter screenshots, videos, audio, PDFs or archives; assign named groups to pinned copies in File actions. Choose Smart sorting to rank recently/frequently attached files within each section.
+- **All folders:** Enable All folders to search all authorized connected folders, instead of scanning every folder on startup. Some unavailable folders may be skipped; permission and index limits still apply.
+- **Bulk actions:** Open Manage, select multiple cached files, then pin, unpin or confirm deletion. Bulk moves reject overflow rather than evict unrelated files.
+- **Previews:** Plain text is displayed as text, limited to 64 KiB from files up to 1 MiB. Audio/video uses browser-supported codecs and local object URLs for files up to 8 MiB; some site policies may block playback. PDFs show metadata only.
 - **Folders:** Choose Manage folders to connect a read-only folder. Chromium may require **Allow access to file URLs** in extension details and **Enable download file access** in toolbar Settings. Custom locations may require manual connection.
 - **Settings:** Change appearance, page size, ordering, quick attach and automatic capture. Export or import appearance and behavior preferences only (no files, paths or website exclusions).
 - **Website preferences:** Disable QuickFiles from an in-page Settings dialog; re-enable all sites in toolbar Settings.

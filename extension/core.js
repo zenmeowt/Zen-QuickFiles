@@ -42,7 +42,7 @@
     return {
       layout:p.layout==='list'?'list':'grid',gridSize,
       theme:['dark','light','system'].includes(p.theme)?p.theme:'dark',
-      sort:['recent','oldest','name','name-desc','largest','smallest'].includes(p.sort)?p.sort:'recent',
+      sort:['recent','oldest','name','name-desc','largest','smallest','smart'].includes(p.sort)?p.sort:'recent',
       previews:p.previews!==false,sizes:p.sizes!==false,hideIncompatible:p.hideIncompatible===true,density:p.density==='compact'?'compact':'comfortable',glass:p.glass!==false,pageSize:[10,20,30,50].includes(p.pageSize)?p.pageSize:10,quickAttach:p.quickAttach===true,accent:['violet','blue','teal','rose'].includes(p.accent)?p.accent:'violet',sectionOrder:['default','favorites','folders','downloads'].includes(p.sectionOrder)?p.sectionOrder:'default',checkUpdates:p.checkUpdates!==false
     };
   }
@@ -58,6 +58,51 @@
       smallest:(a,b)=>(a.size||0)-(b.size||0)||recent(a,b)
     };
     return [...items].sort(compare[mode]||recent);
+  }
+  // Exact results take precedence. Fuzzy fallback is bounded and never relaxes
+  // explicit metadata filters or very short queries.
+  function fuzzyWord(word,candidate){
+    if(Math.abs(word.length-candidate.length)>1)return false;
+    if(word.length===candidate.length){
+      const diff=[];for(let i=0;i<word.length;i++)if(word[i]!==candidate[i])diff.push(i);
+      return diff.length<=1||(diff.length===2&&diff[1]===diff[0]+1&&word[diff[0]]===candidate[diff[1]]&&word[diff[1]]===candidate[diff[0]]);
+    }
+    const [a,b]=word.length<candidate.length?[word,candidate]:[candidate,word];
+    let i=0,j=0,skips=0;while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;}else if(++skips>1)return false;else j++;}
+    return true;
+  }
+  function searchItems(items,query){
+    const exact=items.filter(searchFilter(query));
+    if(exact.length)return exact;
+    const q=String(query||'').trim().toLowerCase();
+    if(!/^[\p{L}\p{N}][\p{L}\p{N} _.-]{3,79}$/u.test(q)||!/\p{L}/u.test(q))return exact;
+    const words=q.split(/[\s_.-]+/).filter(Boolean);
+    if(words.length>6)return exact;
+    return items.filter(item=>{
+      const parts=String(item.relative||item.name).toLowerCase().slice(0,1024).split(/[\s/_.-]+/).filter(Boolean);
+      return words.every(w=>parts.some(p=>p.includes(w)||(w.length>=4&&fuzzyWord(w,p))));
+    });
+  }
+  function collectionMatch(item,category){
+    if(category==='all')return true;
+    const n=String(item.name||'').toLowerCase(),type=String(item.type||'').toLowerCase();
+    if(category==='screenshots')return fileCategory(item)==='image'&&/(screen[\s_-]*(shot|capture)|snip|clipboard)/i.test(n);
+    if(category==='archive')return /\.(zip|rar|7z|tar|gz|bz2|xz|tgz)$/i.test(n);
+    if(category==='video')return type.startsWith('video/')||/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(n);
+    if(category==='audio')return type.startsWith('audio/')||/\.(mp3|wav|ogg|flac|m4a|aac|opus)$/i.test(n);
+    if(category==='pdf')return type==='application/pdf'||n.endsWith('.pdf');
+    if(category.startsWith('group:'))return item.favorite===true&&item.group===category.slice(6);
+    return fileCategory(item)===category;
+  }
+  function smartSort(items,mode,references,source){
+    if(mode!=='smart')return sortItems(items,mode);
+    const refs=new Map((references||[]).filter(x=>x.source===source).map(x=>[x.id,x]));
+    const score=x=>{const r=refs.get(x.id);return r?100+Math.min(100,r.count||1)*5+Math.max(0,30-(Date.now()-r.time)/86400000):0;};
+    return sortItems(items,'recent').sort((a,b)=>score(b)-score(a));
+  }
+  function validGroup(value){
+    if(typeof value!=='string')return null;
+    const n=value.trim();return n.length<=48&&!/[\x00-\x1f]/.test(n)?n:null;
   }
   // Per-picker memory only. Entries include bytes and are never sent to storage.
   function privateHistory(){
@@ -154,5 +199,5 @@
     }
     return {files:within,children:[...children].sort((a,b)=>collator.compare(a,b))};
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse};
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder,fileCategory,validRename,siteOrigin,disabledSites,newerVersion,folderBrowse,searchItems,collectionMatch,smartSort,validGroup};
 })();

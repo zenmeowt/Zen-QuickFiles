@@ -90,6 +90,7 @@ async function cache(m) {
     if(previous&&m.clipboard===true&&m.automatic===true)return previous;
     entry.favorite=previous?.favorite===true;
     if(previous?.renamed){entry.name=previous.name;entry.renamed=true;}
+    if(previous?.group)entry.group=previous.group;
     let sum=entry.favorite?0:entry.size,count=entry.favorite?0:1;const remove=[];
     for(const x of all.filter(x=>x.id!==id&&!x.favorite).sort((a,b)=>b.time-a.time)){
       if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}
@@ -104,8 +105,10 @@ async function cache(m) {
 }
 // Favorite files have a separate bounded budget; unpinning applies normal eviction.
 async function manageHistory(id,action,name){
-  if(typeof id!=='string'||id.length>512||!['pin','unpin','delete','rename'].includes(action))throw Error('Invalid history action');
+  if(typeof id!=='string'||id.length>512||!['pin','unpin','delete','rename','group'].includes(action))throw Error('Invalid history action');
   const renamed=action==='rename'?C.validRename(name):null;
+  const group=action==='group'?C.validGroup(name):null;
+  if(action==='group'&&group===null)throw Error('Collection names must be 48 characters or fewer.');
   if(action==='rename'&&!renamed)throw Error('Enter a valid filename.');
   return serial(async()=>{
     const all=await query('readonly',s=>s.getAll()),entry=all.find(x=>x.id===id);
@@ -113,12 +116,13 @@ async function manageHistory(id,action,name){
     const remove=[];
     if(action==='delete')remove.push(id);
     else if(action==='rename'){entry.name=renamed;entry.renamed=true;}
+    else if(action==='group'){if(!entry.favorite)throw Error('Pin a file before adding it to a collection.');entry.group=group;}
     else if(action==='pin'){
       const pinned=all.filter(x=>x.favorite&&x.id!==id);
       if(pinned.length>=MAX_FAVORITES||pinned.reduce((sum,x)=>sum+x.size,entry.size)>MAX_TOTAL)throw Error('Favorites limit: 12 files or 64 MB.');
       entry.favorite=true;
     }else{
-      entry.favorite=false;
+      entry.favorite=false;delete entry.group;
       let count=0,total=0;
       for(const x of all.filter(x=>!x.favorite).sort((a,b)=>b.time-a.time)){
         if(count>=12||total+x.size>MAX_TOTAL)remove.push(x.id);else{count++;total+=x.size;}
@@ -130,6 +134,33 @@ async function manageHistory(id,action,name){
     },['files','payloads']);
     if(action==='delete')await forgetRecent('cached',id);
     return true;
+  });
+}
+// Bulk actions are atomic and never silently evict unrelated files.
+async function bulkHistory(ids,action){
+  if(!Array.isArray(ids)||!ids.length||ids.length>24||ids.some(id=>typeof id!=='string'||id.length>512)||!['pin','unpin','delete'].includes(action))throw Error('Invalid bulk history action.');
+  const keys=new Set(ids);
+  return serial(async()=>{
+    const all=await query('readonly',s=>s.getAll()),selected=all.filter(x=>keys.has(x.id));
+    if(selected.length!==keys.size)throw Error('Some selected files are no longer in history.');
+    if(action!=='delete'){
+      for(const item of selected){item.favorite=action==='pin';if(!item.favorite)delete item.group;}
+      for(const favorite of [true,false]){
+        const group=all.filter(x=>!!x.favorite===favorite);
+        if(group.length>12||group.reduce((n,x)=>n+x.size,0)>MAX_TOTAL)throw Error('Storage limit reached. Select fewer files or free space first.');
+      }
+    }
+    await query('readwrite',(s,t)=>{
+      for(const item of selected){
+        if(action==='delete'){s.delete(item.id);t.objectStore('payloads').delete(item.id);}
+        else s.put(item);
+      }
+    },['files','payloads']);
+    if(action==='delete'){
+      const recent=await recentReferences();
+      await api.storage.local.set({qfRecent:recent.filter(x=>x.source!=='cached'||!keys.has(x.id))}).catch(()=>{});
+    }
+    return selected.length;
   });
 }
 async function recentReferences(){
@@ -147,8 +178,9 @@ async function remember(items){
     const next=await recentReferences();
     for(const x of valid){
       const i=next.findIndex(y=>y.source===x.source&&y.id===x.id);
+      const count=i>=0?Math.min(1000,(next[i].count||1)+1):1;
       if(i>=0)next.splice(i,1);
-      next.unshift({source:x.source,id:x.id,time:Date.now()});
+      next.unshift({source:x.source,id:x.id,time:Date.now(),count});
     }
     await api.storage.local.set({qfRecent:next.slice(0,30)});
     return true;
@@ -298,32 +330,49 @@ async function filePage(m,privateMode,scope,source){
       if(!globalThis.QFFolder)return {status:'error',error:'Folder support unavailable.',files:[]};
       if(!privateMode)await tryAutoDownloads();
       if(current.cancelled)throw Error('Folder scan cancelled.');
-      return QFFolder.list({...folderServices,cancelled:()=>current.cancelled},m.connection);
+      const services={...folderServices,cancelled:()=>current.cancelled};
+      if(m.global!==true)return QFFolder.list(services,m.connection);
+      // Global search is explicit and scans each authorized connection in turn.
+      const connections=await QFFolder.connections(),files=[],choices=[],verified=[];
+      let limited=false;
+      for(const record of connections){
+        if(current.cancelled)throw Error('Folder scan cancelled.');
+        choices.push({id:record.id,name:record.name||record.handle?.name||'Folder'});
+        try{
+          const result=await QFFolder.list(services,record.id);
+          if(result.status==='connected'){files.push(...result.files);verified.push(record.id);limited||=result.limited;}
+          else limited=true;
+        }catch(e){if(current.cancelled)throw e;limited=true;}
+      }
+      return {status:verified.length?'connected':'disconnected',name:'All connected folders',global:true,choices,verified,files,limited};
     })();
     entry.promise.catch(()=>{if(listings.get(key)===current)dropListing(key);});
   }
   touchListing(key,entry);
   const result=await entry.promise;
   if(entry.cancelled)throw Error('File listing cancelled.');
-  if(source==='folder-file'&&result.status==='connected'&&result.connection&&globalThis.QFFolder){
-    const record=await QFFolder.get(result.connection);
+  if(source==='folder-file'&&result.status==='connected'&&globalThis.QFFolder){
+    for(const connection of result.global?result.verified:[result.connection]){
+    if(!connection)continue;
+    const record=await QFFolder.get(connection);
     if(!record){dropListing(key);throw Error('Folder connection changed. Refresh the folder.');}
     if(record.kind==='path'&&!await QFFolderIndex.allowed()){dropListing(key);throw Error('File URL access is not enabled.');}
     if(record.kind!=='path'&&await record.handle.queryPermission({mode:'read'})!=='granted'){dropListing(key);throw Error('Folder access needs permission.');}
+    }
   }
   if(entry.cancelled)throw Error('File listing cancelled.');
   const query=typeof m.query==='string'?m.query.slice(0,1024):'',accept=typeof m.accept==='string'?m.accept.slice(0,4096):'';
-  const category=['all','image','document','media','other'].includes(m.category)?m.category:'all';
+  const category=typeof m.category==='string'&&(['all','image','document','media','other','screenshots','archive','video','audio','pdf'].includes(m.category)||m.category.startsWith('group:')&&m.category.length<=54)?m.category:'all';
   const sort=C.normalizePrefs({sort:m.sort}).sort;
-  const recent=m.recentOnly===true&&!privateMode?await recentReferences():null;
-  const recentMap=recent&&new Map(recent.filter(x=>x.source===source).map(x=>[x.id,x.time]));
+  const recent=(m.recentOnly===true||sort==='smart')&&!privateMode?await recentReferences():null;
+  const recentMap=m.recentOnly===true&&recent&&new Map(recent.filter(x=>x.source===source).map(x=>[x.id,x.time]));
   const folderPath=source==='folder-file'&&typeof m.folderPath==='string'?m.folderPath.slice(0,4096):'';
-  const filterKey=JSON.stringify([query,accept,category,sort,recent,folderPath]);
+  const filterKey=JSON.stringify([query,accept,category,sort,recent,m.recentOnly===true,folderPath]);
   if(entry.filterKey!==filterKey){
-    const matches=C.searchFilter(query);
-    const browse=source==='folder-file'?C.folderBrowse(result.files,folderPath):{files:result.files,children:[]};
+    const browse=source==='folder-file'&&!result.global?C.folderBrowse(result.files,folderPath):{files:result.files,children:[]};
     entry.children=browse.children;
-    const found=C.sortItems(browse.files.filter(x=>matches(x)&&(category==='all'||C.fileCategory(x)===category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id))),sort);
+    const eligible=browse.files.filter(x=>C.collectionMatch(x,category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id)));
+    const found=C.smartSort(C.searchItems(eligible,query),sort,recent,source);
     if(recentMap)found.sort((a,b)=>recentMap.get(b.id)-recentMap.get(a.id));
     entry.filterKey=filterKey;entry.matches=found;
   }
@@ -341,7 +390,7 @@ async function checkUpdate(force=false){
   if(updateInFlight)return updateInFlight;
   const current=api.runtime.getManifest().version;
   const {qfUpdate}=await api.storage.local.get('qfUpdate');
-  if(!force&&qfUpdate&&Date.now()-qfUpdate.checked<6*3600000)return {status:C.newerVersion(qfUpdate.version,current)?'available':'current',version:qfUpdate.version};
+  if(!force&&qfUpdate&&Date.now()-qfUpdate.checked<6*3600000)return {status:C.newerVersion(qfUpdate.version,current)?'available':'current',version:qfUpdate.version,checked:qfUpdate.checked};
   updateInFlight=(async()=>{
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
     try{
@@ -349,8 +398,8 @@ async function checkUpdate(force=false){
       if(!response.ok)throw Error('GitHub update check unavailable.');
       const release=await response.json(),version=String(release.tag_name||'').replace(/^v/,'');
       if(!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)||release.draft||release.prerelease)throw Error('Invalid release version.');
-      await api.storage.local.set({qfUpdate:{version,checked:Date.now()}});
-      return {status:C.newerVersion(version,current)?'available':'current',version};
+      const checked=Date.now();await api.storage.local.set({qfUpdate:{version,checked}});
+      return {status:C.newerVersion(version,current)?'available':'current',version,checked};
     }finally{clearTimeout(timer);}
   })().finally(()=>{updateInFlight=null;});
   return updateInFlight;
@@ -360,7 +409,7 @@ async function handle(m,privateMode=false,scope='',sender=null) {
   // Never send private history operations to the persistent database.
   if(privateMode){
     if(m?.op==='list')return {files:[],downloads:m.historyOnly===true?[]:await downloads(true).catch(()=>[]),auto:false};
-    if(['cache','cached','clear','auto','folder-config','history-manage','remember','recent-clear','site-disable','sites-reset','update-check','open-releases'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
+    if(['cache','cached','clear','auto','folder-config','history-manage','history-bulk','remember','recent-clear','site-disable','sites-reset','update-check','open-releases'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
   }
   switch(m?.op){
     case 'download-page': return filePage(m,privateMode,scope,'download');
@@ -394,6 +443,7 @@ async function handle(m,privateMode=false,scope='',sender=null) {
     case 'cache': return cache(m);
     case 'cached': return cached(m.id);
     case 'history-manage': return manageHistory(m.id,m.action,m.name);
+    case 'history-bulk': return bulkHistory(m.ids,m.action);
     case 'site-disable': {
       const origin=C.siteOrigin(sender?.url);
       if(!origin||!sender?.tab)throw Error('Website preference requires a website picker.');
