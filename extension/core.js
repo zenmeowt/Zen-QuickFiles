@@ -272,7 +272,8 @@
     const outWidth=integer(options.width??naturalWidth,1,8192,'output width');
     const outHeight=integer(options.height??Math.max(1,Math.round(naturalHeight*outWidth/naturalWidth)),1,8192,'output height');
     if(outWidth*outHeight>IMAGE_PIXELS)throw Error('Output exceeds 16 megapixels.');
-    const format=Object.hasOwn(IMAGE_FORMATS,options.format)?options.format:'image/png';
+    const format=options.format??'image/png';
+    if(!Object.hasOwn(IMAGE_FORMATS,format))throw Error('Unsupported output format.');
     const quality=options.quality??0.85;
     if(typeof quality!=='number'||!Number.isFinite(quality)||quality<0.1||quality>1)throw Error('Quality must be 10–100%.');
     const maxBytes=integer(options.maxBytes??IMAGE_LIMIT,1,IMAGE_LIMIT,'target size');

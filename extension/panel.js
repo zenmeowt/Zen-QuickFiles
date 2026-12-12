@@ -582,10 +582,10 @@
     const groupManage=button('Collection',()=>showGroupTools(),'small');groupManage.disabled=true;groupManage.setAttribute('data-qf-group-manage','');manageBar.append(groupManage);
     function showGroupTools(){
       if(!managed.size||privateMode||busy)return;
-      const ids=[...managed.keys()];openTools('Assign favorite collection');
+      const ids=[...managed.keys()],generation=openTools('Assign favorite collection');
       const field=el('input','rename-input');field.type='text';field.maxLength=48;field.placeholder='Collection name (blank removes)';field.setAttribute('aria-label','Batch collection name');field.setAttribute('data-qf-group-name','');
       const message=el('p','settings-note');let working=false;
-      const save=button('Apply collection',async()=>{if(working)return;working=true;save.disabled=true;try{await request('history-bulk',{ids,action:'group',name:field.value});managed.clear();closeLayer();paintManagement();await refresh();status.textContent='Collection updated.';}catch(e){message.textContent=e.message;}finally{working=false;save.disabled=false;}},'primary');save.setAttribute('data-qf-group-save','');
+      const save=button('Apply collection',async()=>{if(working)return;working=true;save.disabled=true;try{await request('history-bulk',{ids,action:'group',name:field.value});if(!disposed){if(toolsActive(generation)){managed.clear();closeLayer();paintManagement();}await refresh();status.textContent='Collection updated.';}}catch(e){message.textContent=e.message;}finally{working=false;save.disabled=false;}},'primary');save.setAttribute('data-qf-group-save','');
       toolsBody.append(el('p','settings-note','Assign a shared name to selected favorites, or leave blank to remove their collection.'),field,save,message);
     }
     const keyOf=(item,source)=>source+':'+item.id;
@@ -970,13 +970,12 @@
     }
     function selectEntries(entries,{invert=false}={}){
       if(!target?.multiple||busy||managing)return;
+      const prior=invert?new Set(selection.keys()):null;
+      if(prior)for(const entry of entries){const key=keyOf(entry.item,entry.source);if(prior.has(key))selection.delete(key);}
       let limited=false,total=[...selection.values()].reduce((n,x)=>n+selectedMeta(x).size,0);
       for(const entry of entries){
         const key=keyOf(entry.item,entry.source);
-        if(selection.has(key)){
-          if(invert){total-=selectedMeta(selection.get(key)).size;selection.delete(key);}
-          continue;
-        }
+        if(selection.has(key)||prior?.has(key))continue;
         const meta=selectedMeta(entry);
         if(!C.accept(meta.name,meta.type,target.accept))continue;
         if(selection.size>=50||total+meta.size>64*1024*1024){limited=true;continue;}
@@ -1104,6 +1103,7 @@
             const key=keyOf(item,source),total=[...selection].reduce((n,[id,x])=>n+(id===key||!target.multiple?0:selectedMeta(x).size),generated.size);
             if((target.multiple&&!selection.has(key)&&selection.size>=50)||total>64*1024*1024){result.textContent='Selection exceeds 50 files or 64 MB.';return;}
             if(!target.multiple)selection.clear();
+            // Replacing a selected copy keeps its insertion order, so the batch name review matches upload order.
             selection.set(key,{item,source,prepared:generated});syncSelection();closeLayer();status.textContent='Edited copy selected. Attach when ready.';
           }else{
             const file=generated;closeLayer();await run(async()=>{await store(file,file.name);status.textContent='Edited copy saved to history. Original unchanged.';});
