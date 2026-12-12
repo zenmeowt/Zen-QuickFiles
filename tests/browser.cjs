@@ -491,7 +491,11 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     downloads=async()=>Array.from({length:25},(_,i)=>({id:i+1000,name:'download-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}));
     QFFolder.list=async()=>({status:'connected',name:'Pagination',connection:'test',choices:[{id:'test',name:'Pagination'}],files:Array.from({length:25},(_,i)=>({id:'folder-'+i,name:'folder-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}))});
   });
-  await page.bringToFront();await page.locator('#custom').click();
+  // The earlier missing-target test intentionally removed #hidden.
+  // Reload the website fixture to restore its original multiple-file input.
+  await page.bringToFront();await page.reload();
+  assert.equal(await page.locator('#hidden').count(),1);
+  await page.locator('#custom').click();await host.waitFor({state:'visible'});
   async function pageState(section){
     return geometry(await panelNode(),String(function(){
       const grid=this.querySelector('#qf-section-'+SECTION);
@@ -514,6 +518,14 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     await clickControl('data-qf-show-less',section);
     assert.equal((await pageState(section)).count,10);
   }
+  // Select a file on the second page, collapse the list and expand again.
+  await clickControl('data-qf-show-more','history');
+  const later=(await waitNodes(n=>cached(n)&&attr(n,'aria-label')==='page-23.txt'))[0];
+  await cdp.send('DOM.scrollIntoViewIfNeeded',{nodeId:later.nodeId});await clickNode(later);
+  await clickControl('data-qf-show-less','history');
+  await clickControl('data-qf-show-more','history');
+  assert.equal(attr((await waitNodes(n=>cached(n)&&attr(n,'aria-label')==='page-23.txt'))[0],'aria-pressed'),'true','Pagination lost selection');
+  await clickControl('data-qf-show-less','history');
   await clickControl('data-qf-show-more','download');
   await page.keyboard.press('Control+f');await page.keyboard.type('download-24');
   assert.equal((await pageState('download')).count,1,'Search must include initially hidden files');
