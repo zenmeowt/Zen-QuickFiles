@@ -537,7 +537,9 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.equal(attr((await waitNodes(n=>cached(n)&&attr(n,'aria-label')==='page-23.txt'))[0],'aria-pressed'),'true','Pagination lost selection');
   await clickControl('data-qf-show-less','history');
   await clickControl('data-qf-show-more','download');await waitCount('download',20);
-  await page.keyboard.press('Control+f');await page.keyboard.type('download-64');
+  await page.keyboard.press('Control+f');
+  assert.equal(await geometry(await panelNode(),String(function(){return this.getRootNode().activeElement===this.querySelector('input[type=search]');})),true,'Search shortcut lost focus after pagination');
+  await page.keyboard.type('download-64');
   assert.equal((await waitCount('download',1)).first,'download-64.txt');
   await page.keyboard.press('Control+a');await page.keyboard.type('folder-274');
   assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');

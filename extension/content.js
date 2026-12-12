@@ -78,7 +78,12 @@
   // events originating in the private picker. Native default focus/scroll remains.
   const shield=e=>{
     const s=current;
-    if(!inside(e,s))return;
+    // A removed/hidden control may return focus to the document. Keep the
+    // picker's search shortcut and Escape available while its overlay is open.
+    const lostFocus=s?.host.isConnected&&e.type==='keydown'&&e.isTrusted&&
+      (e.target===document.body||e.target===document.documentElement)&&
+      (e.key==='Escape'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'));
+    if(!inside(e,s)&&!lostFocus)return;
     e.stopImmediatePropagation();
     if(e.type==='click'&&e.isTrusted)s.ui?.activate(e);
     else if(e.type==='keydown'&&e.isTrusted){if(!s.ui?.keydown(e)&&e.key==='Escape'){e.preventDefault();close(s);}}

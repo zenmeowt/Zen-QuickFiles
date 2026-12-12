@@ -192,9 +192,12 @@
       const summary=el('span','page-summary');summary.setAttribute('aria-live','polite');
       const more=button('Show 10 more',async()=>{
         const page=remote.get(key),previous=page?page.files.length:visibleLimits.get(key)||PAGE_SIZE;
+        if(page?.loading)return;
         if(page)await loadRemote(key,{append:page.files.length>0});
         else{visibleLimits.set(key,previous+PAGE_SIZE);render(key);}
-        if(more.hidden)grid.querySelectorAll('.tile')[previous]?.focus({preventScroll:true});
+        if(more.hidden){
+          if(!root.activeElement||root.activeElement===more)grid.querySelectorAll('.tile')[previous]?.focus({preventScroll:true});
+        }else if(!root.activeElement)more.focus({preventScroll:true});
       },'small show-more');
       more.setAttribute('data-qf-show-more',key);more.setAttribute('aria-controls',grid.id);
       const less=button('Show less',()=>{
@@ -214,7 +217,9 @@
       page.summary.textContent=error||page.shown+' of '+page.total+' files';
       const loading=remote.get(key)?.loading===true;
       page.more.hidden=remaining<=0&&!error;
-      page.more.disabled=loading;
+      // Keep the actual button focusable during asynchronous loading; the
+      // handler ignores repeat requests while the page is pending.
+      page.more.setAttribute('aria-disabled',String(loading));
       page.more.textContent=loading?'Loading…':error?'Retry':'Show '+Math.min(PAGE_SIZE,Math.max(0,remaining))+' more';
       page.less.hidden=page.shown<=PAGE_SIZE;
     }
@@ -595,7 +600,7 @@
         }
       }
       if(overlayKind)return false;
-      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){search.focus();search.select();return stop();}
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){scrollMain.scrollTop=0;search.focus({preventScroll:true});search.select();return stop();}
       if(e.altKey&&e.key.toLowerCase()==='p'){
         const entry=tileData.get(active)||selection.values().next().value;
         if(entry){void showPreview(entry.item,entry.source);return stop();}
