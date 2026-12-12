@@ -480,6 +480,49 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   }finally{await managementPage.close();}
   console.log('PASS: persistent favorites, recent references, clear preservation and individual deletion');
 
+  // Exercise pagination with realistic bounded history and synthetic folder/download metadata.
+  // The synthetic sources avoid creating dozens of actual OS downloads.
+  await folderWorker.evaluate(async()=>{
+    for(let i=0;i<24;i++){
+      const x=await cache({name:'page-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',data:QFCore.base64(new TextEncoder().encode('pagination fixture '+i))});
+      if(i<12)await manageHistory(x.id,'pin');
+    }
+    await chrome.storage.local.set({auto:false,qfAppearance:{layout:'list',sort:'name'}});
+    downloads=async()=>Array.from({length:25},(_,i)=>({id:i+1000,name:'download-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}));
+    QFFolder.list=async()=>({status:'connected',name:'Pagination',connection:'test',choices:[{id:'test',name:'Pagination'}],files:Array.from({length:25},(_,i)=>({id:'folder-'+i,name:'folder-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}))});
+  });
+  await page.bringToFront();await page.locator('#custom').click();
+  async function pageState(section){
+    return geometry(await panelNode(),String(function(){
+      const grid=this.querySelector('#qf-section-'+SECTION);
+      const more=this.querySelector('[data-qf-show-more="'+SECTION+'"]');
+      return {count:grid.querySelectorAll('.tile').length,more:more.textContent,hidden:more.hidden,first:grid.querySelector('.tile')?.getAttribute('aria-label')};
+    }).replaceAll('SECTION',JSON.stringify(section)));
+  }
+  await waitNodes(n=>attr(n,'data-qf-show-more')==='folder-file'&&attr(n,'hidden')===undefined);
+  for(const section of ['history','favorites','folder-file','download']){
+    const initial=await pageState(section);
+    assert.equal(initial.count,10,section+' initial count');
+    await clickControl('data-qf-show-more',section);
+    assert.equal((await pageState(section)).count,section==='history'||section==='favorites'?12:20);
+    if(section==='folder-file'||section==='download'){
+      assert.equal((await pageState(section)).more,'Show 5 more');
+      await clickControl('data-qf-show-more',section);
+      assert.equal((await pageState(section)).count,25);
+      assert.equal((await pageState(section)).hidden,true);
+    }
+    await clickControl('data-qf-show-less',section);
+    assert.equal((await pageState(section)).count,10);
+  }
+  await clickControl('data-qf-show-more','download');
+  await page.keyboard.press('Control+f');await page.keyboard.type('download-24');
+  assert.equal((await pageState('download')).count,1,'Search must include initially hidden files');
+  assert.equal((await pageState('download')).first,'download-24.txt');
+  await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+  assert.equal((await pageState('download')).count,10,'Clearing search resets page limit');
+  await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
+  console.log('PASS: all four file sections paginate independently and search includes hidden pages');
+
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});
