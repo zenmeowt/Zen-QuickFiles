@@ -43,7 +43,9 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(updater.manifest(Path(tmp))["version"],"1.2.0")
 
     def test_reject_path_and_permission_changes(self):
-        for data in (self.package(extra="../bad"),self.package(extra="a\\b"),
+        # Patch both ZIP headers so Windows' writer cannot normalize the fixture.
+        raw_backslash = self.package(extra="a/b").replace(b"a/b", b"a\\b")
+        for data in (self.package(extra="../bad"),raw_backslash,
                      self.package(permissions=["storage","tabs"]),self.package(version="1.3.0")):
             with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
                 updater.extract_checked(data,Path(tmp),{"permissions":["storage"]},"1.2.0")

@@ -83,7 +83,10 @@ def extract_checked(data, destination, current, expected_version):
             raise ValueError("Release archive exceeds safety limits")
         seen = set()
         for entry in infos:
-            name = entry.filename
+            # ZipInfo can normalize separators and truncate NUL on some platforms.
+            name = entry.orig_filename
+            if name != entry.filename or '\0' in name:
+                raise ValueError("Unsafe original archive entry")
             p = PurePosixPath(name)
             if (p.is_absolute() or not p.parts or ".." in p.parts or
                 "\\" in name or ":" in name or any(
