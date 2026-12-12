@@ -11,6 +11,7 @@ A fast, local-first file picker for your browser. Find clipboard images, favorit
 [![Latest release](https://img.shields.io/github/v/release/zenmeowt/Zen-QuickFiles?style=for-the-badge&color=8059df)](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/zenmeowt/Zen-QuickFiles/build.yml?branch=main&style=for-the-badge)](https://github.com/zenmeowt/Zen-QuickFiles/actions)
 [![Downloads](https://img.shields.io/github/downloads/zenmeowt/Zen-QuickFiles/total?style=for-the-badge&color=5279d7)](https://github.com/zenmeowt/Zen-QuickFiles/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge)](LICENSE)
 
 [**Download latest release**](https://github.com/zenmeowt/Zen-QuickFiles/releases/latest) · [Quick start](#-quick-start) · [Automatic updates](#-automatic-updates) · [Support](SUPPORT.md)
 
@@ -168,6 +169,12 @@ The `dist/` directory contains both browser ZIPs and SHA256SUMS.txt. The [GitHub
 ## 📚 More information
 
 [Changelog](CHANGELOG.md) · [Troubleshooting & support](SUPPORT.md) · [Release archive](https://github.com/zenmeowt/Zen-QuickFiles/releases) · [Report an issue](https://github.com/zenmeowt/Zen-QuickFiles/issues)
+
+## 📄 License
+
+Zen QuickFiles is released under the [MIT License](LICENSE).
+
+Copyright © 2026 Zen (zenmeowt). Contributions and reuse are welcome under the license terms.
 
 <div align="center">
 

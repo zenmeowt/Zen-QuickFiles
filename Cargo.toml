@@ -2,6 +2,7 @@
 name = "quickfiles_core"
 version = "1.3.0"
 edition = "2021"
+license = "MIT"
 [lib]
 crate-type = ["cdylib", "rlib"]
 [profile.release]
