@@ -109,6 +109,8 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     assert.ok(g.input.x+g.pad-g.icon.x-g.icon.w>=8,'Search icon overlaps input text');
     assert.ok(g.overflow<=1&&g.bodyOverflow<=1,'Horizontal UI overflow '+JSON.stringify(g));
     assert.ok(g.body.h>40&&g.top.y+g.top.h<=g.input.y&&g.body.y+g.body.h<=g.footer.y+1,'Picker sections overlap');
+    assert.ok(g.footer.h<125,'Footer consumes too much of the picker: '+g.footer.h);
+    assert.ok(g.body.h/g.panel.h>.50,'File content should occupy most of the picker: '+JSON.stringify(g));
   }
   const cached=n=>attr(n,'data-qf-key')?.startsWith('cached:');
   const ok=n=>attr(n,'data-qf-confirm')!==undefined;
@@ -189,6 +191,13 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await page.locator('#custom').click();
   await waitNodes(cached,2);
   await verifyLayout();await verifyBrand();
+  const glass=await geometry(await panelNode(),String(function(){const s=getComputedStyle(this);return {blur:s.backdropFilter,background:s.backgroundImage,footer:this.querySelector('.footer').innerText};}));
+  assert.ok(glass.blur.includes('blur('),'Glass blur missing');
+  assert.ok(glass.background.includes('radial-gradient'),'Glass ambient gradients missing');
+  assert.ok(!glass.footer.includes('Clear history'),'History actions should not occupy footer');
+  await page.evaluate(()=>{document.body.style.background='radial-gradient(circle at 20% 20%,#5579b5,transparent 55%),radial-gradient(circle at 80% 80%,#b78ac9,transparent 50%),#202c4a';document.body.style.minHeight='100vh';});
+  await fsTest.mkdir('dist/ui-preview',{recursive:true});
+  await page.screenshot({path:'dist/ui-preview/picker-dark.png'});
   await page.keyboard.press('Control+f');await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Alt+p');
   const previewDialog=await waitNodes(n=>attr(n,'aria-label')==='File preview'&&attr(n,'hidden')===undefined);
@@ -213,6 +222,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickControl('data-qf-settings');
   const settingsModal=await waitNodes(n=>attr(n,'id')==='qf-settings-dialog'&&attr(n,'aria-modal')==='true'&&attr(n,'hidden')===undefined);
   assert.equal(settingsModal.length,1,'Settings should be an independent modal');
+  await page.screenshot({path:'dist/ui-preview/settings-dark.png'});
   await clickControl('data-qf-option','density:compact');await waitAppearance('data-density','compact');
   await clickControl('data-qf-toggle','glass');await waitAppearance('data-glass','false');
   await clickControl('data-qf-toggle','glass');await waitAppearance('data-glass','true');
@@ -232,6 +242,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   assert.ok(gridSize>=160&&gridSize<=200,'Grid slider did not update: '+gridSize);
   await clickControl('data-qf-option','theme:light');
   await waitAppearance('data-theme','light');
+  await page.screenshot({path:'dist/ui-preview/settings-light.png'});
   await clickControl('data-qf-toggle','sizes');
   await waitAppearance('data-sizes','false');
   await clickControl('data-qf-toggle','previews');
@@ -242,6 +253,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await waitAppearance('data-layout','list');
   await clickControl('data-qf-settings-close');
   await verifyLayout();
+  await page.screenshot({path:'dist/ui-preview/picker-light.png'});
   assert.equal((await waitNodes(n=>cached(n)&&attr(n,'aria-pressed')==='true',2)).length,2,'Settings lost file selection');
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
   for(let i=0;i<80;i++){
