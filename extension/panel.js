@@ -147,12 +147,15 @@
     const collectionRow=el('div','collection-row');collectionRow.hidden=true;
     const collections=button('Collections',()=>{collectionRow.hidden=!collectionRow.hidden;collections.setAttribute('aria-expanded',String(!collectionRow.hidden));paintCollections();},'small filter');
     collections.setAttribute('aria-expanded','false');collections.setAttribute('data-qf-collections','');filters.append(collections);
+    let collectionSignature='';
     function paintCollections(){
-      collectionRow.replaceChildren();
       const choices=[['screenshots','Screenshots'],['video','Videos'],['audio','Audio'],['pdf','PDFs'],['archive','Archives']];
       if(!privateMode)for(const name of [...new Set(state.files.filter(x=>x.favorite&&x.group).map(x=>x.group))])choices.push(['group:'+name,name]);
+      const signature=JSON.stringify(choices);
+      if(signature===collectionSignature){for(const b of collectionRow.children)b.setAttribute('aria-pressed',String(b.getAttribute('data-qf-collection')===category));return;}
+      collectionSignature=signature;collectionRow.replaceChildren();
       for(const [key,label] of choices){
-        const b=button(label,()=>{setCategory(category===key?'all':key);paintCollections();},'small filter');
+        const b=button(label,()=>setCategory(category===key?'all':key),'small filter');
         b.setAttribute('aria-pressed',String(category===key));b.setAttribute('data-qf-collection',key);collectionRow.append(b);
       }
     }
@@ -280,7 +283,7 @@
     const access=button('Enable download file access',async()=>{try{const ok=await api.permissions.request({origins:['file:///*']});status.textContent=ok?'Permission granted. Chromium may also require Allow access to file URLs in extension settings.':'Permission not granted. Use Browse files.';if(ok)void refreshFolder();}catch{status.textContent='This browser does not support local download reads. Use Browse files.';}finally{accessNote.textContent=status.textContent;}},'small');
     if(!target)footer.append(el('div','privacy-note',privateMode?'Private session · temporary files':'Local storage · files stay on your device'));
     let state={files:[],downloads:[],auto:true},busy=false,autoCapturing=false,refreshId=0;
-    let managing=false,recentOnly=false,folderConnection,globalFolders=false;const managed=new Map();let confirmBulk=false;
+    let managing=false,recentOnly=false,folderConnection,globalFolders=false;const managed=new Map();let confirmBulk=false,recentFolders=[];
     let folder={status:'loading',name:'',files:[],limited:false};
     let prefs=C.normalizePrefs(), saveQueue=Promise.resolve();
     const settingsBox=el('section','settings-box modal-layer');
@@ -622,8 +625,12 @@
     }
     function paintFolder(){
       folderChoices.replaceChildren();
-      if(folder.choices?.length>1)for(const x of folder.choices){
-        const b=button(x.name,()=>{if(folderRefresh.disabled||(!globalFolders&&folderConnection===x.id))return;globalFolders=false;globalButton.setAttribute('aria-pressed','false');folderConnection=x.id;folderPath='';folderNavLimit=10;for(const [key,value] of selection)if(value.source==='folder-file')selection.delete(key);syncSelection();void refreshFolder();},'small');
+      const choices=[...(folder.choices||[])];
+      const rank=id=>{const i=recentFolders.indexOf(id);return i<0?100:i;};
+      choices.sort((a,b)=>rank(a.id)-rank(b.id));
+      if(choices.length>1)for(const x of choices){
+        const b=button(x.name,()=>{if(folderRefresh.disabled||(!globalFolders&&folderConnection===x.id))return;globalFolders=false;globalButton.setAttribute('aria-pressed','false');folderConnection=x.id;folderPath='';folderNavLimit=10;
+          if(!privateMode){recentFolders=[x.id,...recentFolders.filter(id=>id!==x.id)].slice(0,6);void api.storage.local.set({qfRecentFolders:recentFolders}).catch(()=>{});}for(const [key,value] of selection)if(value.source==='folder-file')selection.delete(key);syncSelection();void refreshFolder();},'small');
         b.setAttribute('aria-pressed',String(x.id===folder.connection));b.setAttribute('data-qf-folder-choice',x.id);folderChoices.append(b);
       }
       paintFolderNav();
@@ -631,7 +638,7 @@
       folderManage.disabled=privateMode;
       folderRefresh.disabled=false;folderRefresh.textContent='Refresh';
       folderManage.replaceChildren(icon('folder'),document.createTextNode(connected||folder.choices?.length?'Manage folders':folder.status==='permission'?'Restore access':'Connect folder'));
-      folderNote.textContent=connected?folder.name+(folder.limited?' · some nested folders unavailable (depth or permission limit)':folder.mode==='path'?' · live files (top level)':' · live folder files'):
+      folderNote.textContent=connected?folder.name+(folder.limited?' · some files or folders unavailable (depth or permission limit)':folder.mode==='path'?' · live files (top level)':' · live folder files'):
         folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live folder access unavailable. Use Browse files.':
         folder.status==='permission'?'Folder access needs permission.':folder.status==='error'?folder.error:'Connect your computer’s Downloads folder.';
     }
@@ -942,11 +949,20 @@
     search.focus({preventScroll:true});
     // Render existing files before automatic clipboard reads; selection remains
     // available while the background capture finishes.
-    api.storage.local.get(['auto','qfAppearance']).catch(()=>{
+    api.storage.local.get(['auto','qfAppearance',...(!privateMode?['qfRecentFolders','qfSeenVersion']:[])]).catch(()=>{
       status.textContent='Preferences unavailable; using safe defaults.';
       return {auto:false,unavailable:true};
     }).then(async settings=>{
       if(disposed||!root.host.isConnected)return;
+      if(!privateMode){
+        recentFolders=Array.isArray(settings.qfRecentFolders)?settings.qfRecentFolders.filter(x=>typeof x==='string').slice(0,6):[];
+        if(settings.qfSeenVersion&&C.newerVersion(version,settings.qfSeenVersion)){
+          whatsNew.textContent='Updated to v'+version+' from v'+settings.qfSeenVersion+'. Smart search, collections, all-folder discovery, bulk actions and richer previews.';
+          const notice=button('What’s new',()=>{paintStorage();modalLayer('settings',settingsBox,settingsClose);settingsButton.setAttribute('aria-expanded','true');whatsNew.scrollIntoView({block:'center'});notice.remove();},'small ghost');
+          notice.setAttribute('aria-label','What’s new in version '+version);brandTitle.append(notice);
+        }
+        if(!settings.unavailable)void api.storage.local.set({qfSeenVersion:version}).catch(()=>{});
+      }
       prefs=C.normalizePrefs(settings.qfAppearance);orderSections();auto.checked=privateMode?false:settings.auto!==false;
       state.auto=auto.checked;paintSettings();settingsButton.disabled=false;
       await refresh();

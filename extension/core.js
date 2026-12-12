@@ -97,7 +97,8 @@
   function smartSort(items,mode,references,source){
     if(mode!=='smart')return sortItems(items,mode);
     const refs=new Map((references||[]).filter(x=>x.source===source).map(x=>[x.id,x]));
-    const score=x=>{const r=refs.get(x.id);return r?100+Math.min(100,r.count||1)*5+Math.max(0,30-(Date.now()-r.time)/86400000):0;};
+    const now=Date.now();
+    const score=x=>{const r=refs.get(x.id);return r?100+Math.min(100,r.count||1)*5+Math.max(0,30-(now-r.time)/86400000):0;};
     return sortItems(items,'recent').sort((a,b)=>score(b)-score(a));
   }
   function validGroup(value){

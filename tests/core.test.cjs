@@ -205,3 +205,25 @@ test('smart search keeps exact and typed filters strict, supports typos',()=>{
  const ranked=C.smartSort([{id:1,name:'a',time:1},{id:2,name:'b',time:2}],'smart',[{id:1,source:'cached',count:8,time:Date.now()}],'cached');
  assert.equal(ranked[0].id,1);
 });
+
+test('global folder pages combine authorized connections and skip unavailable ones',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+ let listener,scans=[];
+ const records=['a','b','c'].map(id=>({id,kind:'handle',name:id,handle:{queryPermission:async()=> 'granted'}}));
+ const folder={connections:async()=>records,get:async id=>records.find(r=>r.id===id),
+  list:async(_,id)=>{scans.push(id);return id==='c'?{status:'permission',files:[]}:{status:'connected',connection:id,files:Array.from({length:15},(_,i)=>({id:id+i,name:id+'-'+i+'.txt',type:'text/plain',size:1,time:i,folderName:id}))};}};
+ const api={runtime:{id:'test',getURL:p=>'extension://test/'+p,onInstalled:{addListener(){}},onMessage:{addListener(fn){listener=fn;}}},extension:{inIncognitoContext:false}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),{QFCore:C,QFFolder:folder,chrome:api,crypto:require('node:crypto').webcrypto,console,setTimeout:()=>1,clearTimeout:()=>{}});
+ const sender={id:'test',tab:{id:1,incognito:true},frameId:0};
+ const send=(fields)=>new Promise(resolve=>listener({op:'folder-page',session:'b'.repeat(32),offset:0,sort:'name',...fields},sender,resolve));
+ const first=(await send({global:true})).value;
+ assert.equal(first.total,30);assert.equal(first.files.length,10);assert.equal(first.limited,true);
+ const second=(await send({global:true,offset:20,snapshot:first.snapshot})).value;
+ assert.equal(second.files.length,10);assert.equal(scans.length,3);
+ const searched=(await send({global:true,query:'b-14.txt'})).value;
+ assert.equal(searched.total,1);assert.equal(searched.files[0].folderName,'b');
+ const normal=(await send({global:false,connection:'a'})).value;
+ assert.equal(normal.total,15);assert.notEqual(normal.snapshot,first.snapshot);
+ const blocked=await new Promise(resolve=>listener({op:'history-bulk',action:'delete',ids:['x']},sender,resolve));
+ assert.equal(blocked.ok,false);
+});

@@ -320,10 +320,12 @@ async function filePage(m,privateMode,scope,source){
     else iconCache.clear();
   }
   let entry=listings.get(key);
+  const mode=source==='folder-file'&&m.global===true;
+  if(entry&&entry.global!==mode){dropListing(key);entry=null;}
   if(m.offset>0&&(!entry||m.snapshot!==entry.id))return {restart:true};
   if(!entry){
     while(listings.size>=MAX_LISTINGS)dropListing(listings.keys().next().value);
-    entry={id:crypto.randomUUID(),cancelled:false,connection:m.connection};
+    entry={id:crypto.randomUUID(),cancelled:false,connection:m.connection,global:mode};
     const current=entry;
     entry.promise=(async()=>{
       if(source==='download')return {files:await downloads(privateMode)};

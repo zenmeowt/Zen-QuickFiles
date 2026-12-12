@@ -61,8 +61,8 @@ class UpdaterTests(unittest.TestCase):
     def test_rollback_and_deferred_update(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "QuickFiles"
-            backup = Path(tmp) / "QuickFiles.backup-1.1.0-123"
+            folder = Path(tmp).resolve() / "QuickFiles"
+            backup = Path(tmp).resolve() / "QuickFiles.backup-1.1.0-123"
             folder.mkdir()
             backup.mkdir()
             updater.extract_checked(self.package("1.2.0"), folder, {"permissions":["storage"]}, "1.2.0")
