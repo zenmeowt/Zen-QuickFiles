@@ -2,7 +2,7 @@
  * No arbitrary local paths, no write permission, and no background polling. */
 (() => {
   'use strict';
-  const C=QFCore, MAX_FILE=32*1024*1024, MAX_SCAN=3000, MAX_DEPTH=4, MAX_RESULTS=250;
+  const C=QFCore, MAX_FILE=32*1024*1024, MAX_DEPTH=4;
   let dbPromise;
   function db(){
     if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
@@ -99,7 +99,7 @@
       return 'data:image/jpeg;base64,'+C.base64(new Uint8Array(await blob.arrayBuffer()));
     }catch{return null;}finally{img?.close();}
   }
-  async function list({localIndex}={},id){
+  async function list({localIndex,cancelled=()=>false}={},id){
     const all=await connections(), choices=all.map(x=>({id:x.id,name:x.name||x.handle?.name||'Folder'}));
     const record=all.find(x=>x.id===id)||all[0];
     const status={...(record?await info(record.id):{status:'disconnected',name:''}),connection:record?.id,choices};
@@ -107,18 +107,21 @@
     if(record?.kind==='path'){
       if(typeof localIndex!=='function')throw Error('Local directory support unavailable.');
       const result=await localIndex(record.url);
+      if(cancelled())throw Error('Folder scan cancelled.');
       if(!await get(record.id))return {status:'disconnected',name:'',files:[],limited:false,choices};
       return {...status,limited:result.limited,files:result.files.map(item=>({...item,folderName:status.name,id:JSON.stringify([record.id,[item.name],item.time,item.size])}))};
     }
     if(!record?.handle||await record.handle.queryPermission({mode:'read'})!=='granted')return {...status,status:'permission',files:[],limited:false};
-    const files=[];let visited=0,limited=false;const deadline=Date.now()+7000;
+    const files=[];let visited=0,limited=false;
     // Breadth-first traversal prioritizes the selected folder over nested folders.
     const queue=[{dir:record.handle,path:[],depth:0}];
-    for(let index=0;index<queue.length&&visited<MAX_SCAN&&Date.now()<=deadline;index++){
+    for(let index=0;index<queue.length;index++){
+      if(cancelled())throw Error('Folder scan cancelled.');
       const {dir,path,depth}=queue[index];
       try{
         for await(const [name,handle] of dir.entries()){
-          if(++visited>MAX_SCAN||Date.now()>deadline){limited=true;break;}
+          if(cancelled())throw Error('Folder scan cancelled.');
+          if(++visited%128===0)await new Promise(resolve=>setTimeout(resolve,0));
           if(handle.kind==='directory'){
             if(depth<MAX_DEPTH)queue.push({dir:handle,path:[...path,name],depth:depth+1});
             else limited=true;
@@ -133,14 +136,15 @@
           }catch{}
         }
       }catch(e){
+        if(cancelled())throw Error('Folder scan cancelled.');
         if(index===0)throw Error('The selected folder is unavailable. Reconnect it in folder settings.');
+        limited=true;
       }
     }
-    if(visited>=MAX_SCAN||files.length>MAX_RESULTS||Date.now()>deadline)limited=true;
+    if(cancelled())throw Error('Folder scan cancelled.');
     files.sort((a,b)=>b.time-a.time||a.relative.localeCompare(b.relative));
-    const selected=files.slice(0,MAX_RESULTS);
     if(!await get(record.id))return {status:'disconnected',name:'',files:[],limited:false,choices};
-    return {...status,files:selected,limited};
+    return {...status,files,limited};
   }
   async function resolve(id,{localIndex}={}){
     if(typeof id!=='string'||id.length>16384)throw Error('Invalid folder file.');

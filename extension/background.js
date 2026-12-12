@@ -150,7 +150,7 @@ async function remember(items){
 // Bounded, per-mode in-memory cache. Never persist private download icons.
 const iconCache=new Map(), ICON_TTL=60000;
 async function downloadIcon(x,privateMode){
-  const key=String(privateMode)+':'+x.id+':'+x.filename+':'+x.endTime;
+  const key=String(privateMode)+':'+x.id+':'+x.name+':'+x.time;
   const hit=iconCache.get(key);
   if(hit&&Date.now()-hit.time<ICON_TTL)return hit.promise;
   const promise=(async()=>{
@@ -164,10 +164,9 @@ async function downloadIcon(x,privateMode){
   return promise;
 }
 async function downloads(privateMode=false) {
-  const items=await api.downloads.search({state:'complete',limit:200,orderBy:['-startTime']});
-  return Promise.all(items.filter(x=>x.exists!==false&&(x.incognito===true)===privateMode).slice(0,35).map(async x=>{
-    const icon=await downloadIcon(x,privateMode);
-    return {id:x.id,name:C.name(x.filename),type:x.mime||C.mime(x.filename),size:Math.max(0,x.fileSize||x.totalBytes||0),time:Date.parse(x.endTime||x.startTime)||0,thumb:icon};
+  const items=await api.downloads.search({state:'complete',limit:0,orderBy:['-startTime']});
+  return items.filter(x=>x.exists!==false&&(x.incognito===true)===privateMode).map(x=>({
+    id:x.id,name:C.name(x.filename),type:x.mime||C.mime(x.filename),size:Math.max(0,x.fileSize||x.totalBytes||0),time:Date.parse(x.endTime||x.startTime)||0,thumb:null
   }));
 }
 async function offscreen(op,args={}) {
@@ -245,14 +244,83 @@ async function previewIndex(url,privateMode){
   try{return await promise;}catch(e){if(previewIndexes.get(key)===entry)previewIndexes.delete(key);throw e;}
 }
 api.runtime.onInstalled.addListener(()=>{if(!api.extension?.inIncognitoContext)globalThis.QFFolder?.cleanup().catch(()=>{});});
-async function handle(m,privateMode=false) {
+// Metadata snapshots are scoped to a picker, tab/frame and private mode.
+// Full metadata is needed for global sort/search; only requested pages cross IPC.
+const listings=new Map(), LIST_TTL=180000, MAX_LISTINGS=12, LIST_PAGE=10;
+let listingSerial=0;
+function listingKey(m,scope,source){
+  if(typeof m.session!=='string'||!/^[a-f0-9]{32}$/.test(m.session))throw Error('Invalid picker session');
+  return scope+':'+m.session+':'+source;
+}
+function dropListing(key){
+  const entry=listings.get(key);if(!entry)return;
+  entry.cancelled=true;clearTimeout(entry.timer);listings.delete(key);
+}
+function touchListing(key,entry){
+  clearTimeout(entry.timer);
+  entry.timer=setTimeout(()=>{if(listings.get(key)===entry)dropListing(key);},LIST_TTL);
+  listings.delete(key);listings.set(key,entry);
+}
+async function filePage(m,privateMode,scope,source){
+  const key=listingKey(m,scope,source);
+  if(!Number.isSafeInteger(m.offset)||m.offset<0)throw Error('Invalid file page');
+  if(m.reset===true)dropListing(key);
+  let entry=listings.get(key);
+  if(m.offset>0&&(!entry||m.snapshot!==entry.id))return {restart:true};
+  if(!entry){
+    while(listings.size>=MAX_LISTINGS)dropListing(listings.keys().next().value);
+    entry={id:++listingSerial,cancelled:false,connection:m.connection};
+    const current=entry;
+    entry.promise=(async()=>{
+      if(source==='download')return {files:await downloads(privateMode)};
+      if(!globalThis.QFFolder)return {status:'error',error:'Folder support unavailable.',files:[]};
+      if(!privateMode)await tryAutoDownloads();
+      if(current.cancelled)throw Error('Folder scan cancelled.');
+      return QFFolder.list({...folderServices,cancelled:()=>current.cancelled},m.connection);
+    })();
+    entry.promise.catch(()=>{if(listings.get(key)===current)dropListing(key);});
+  }
+  touchListing(key,entry);
+  const result=await entry.promise;
+  if(entry.cancelled)throw Error('File listing cancelled.');
+  if(source==='folder-file'&&result.status==='connected'&&result.connection&&globalThis.QFFolder){
+    const record=await QFFolder.get(result.connection);
+    if(!record){dropListing(key);throw Error('Folder connection changed. Refresh the folder.');}
+    if(record.kind==='path'&&!await QFFolderIndex.allowed()){dropListing(key);throw Error('File URL access is not enabled.');}
+    if(record.kind!=='path'&&await record.handle.queryPermission({mode:'read'})!=='granted'){dropListing(key);throw Error('Folder access needs permission.');}
+  }
+  if(entry.cancelled)throw Error('File listing cancelled.');
+  const query=typeof m.query==='string'?m.query.slice(0,1024):'',accept=typeof m.accept==='string'?m.accept.slice(0,4096):'';
+  const category=['all','image','document','media','other'].includes(m.category)?m.category:'all';
+  const sort=C.normalizePrefs({sort:m.sort}).sort;
+  const recent=m.recentOnly===true&&!privateMode?await recentReferences():null;
+  const recentMap=recent&&new Map(recent.filter(x=>x.source===source).map(x=>[x.id,x.time]));
+  const filterKey=JSON.stringify([query,accept,category,sort,recent]);
+  if(entry.filterKey!==filterKey){
+    const matches=C.searchFilter(query);
+    const found=C.sortItems(result.files.filter(x=>matches(x)&&(category==='all'||C.fileCategory(x)===category)&&(!accept||C.accept(x.name,x.type,accept))&&(!recentMap||recentMap.has(x.id))),sort);
+    if(recentMap)found.sort((a,b)=>recentMap.get(b.id)-recentMap.get(a.id));
+    entry.filterKey=filterKey;entry.matches=found;
+  }
+  const matches=entry.matches,total=matches.length,rows=matches.slice(m.offset,m.offset+LIST_PAGE);
+  const files=source==='download'?await Promise.all(rows.map(async x=>({...x,thumb:m.previews===false?null:await downloadIcon(x,privateMode)}))):rows;
+  if(entry.cancelled)throw Error('File listing cancelled.');
+  const {files:all,...status}=result;
+  return {...status,files,total,snapshot:entry.id};
+}
+async function handle(m,privateMode=false,scope='') {
   // Private clipboard files and preferences live only inside the current picker.
   // Never send private history operations to the persistent database.
   if(privateMode){
-    if(m?.op==='list')return {files:[],downloads:await downloads(true).catch(()=>[]),auto:false};
+    if(m?.op==='list')return {files:[],downloads:m.historyOnly===true?[]:await downloads(true).catch(()=>[]),auto:false};
     if(['cache','cached','clear','auto','folder-config','history-manage','remember','recent-clear'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
   }
   switch(m?.op){
+    case 'download-page': return filePage(m,privateMode,scope,'download');
+    case 'folder-page': return filePage(m,privateMode,scope,'folder-file');
+    case 'listing-close':
+      for(const source of ['download','folder-file'])dropListing(listingKey(m,scope,source));
+      return true;
     case 'clipboard': return clipboard();
     case 'folder-list':
       previewIndexes.clear();
@@ -262,7 +330,7 @@ async function handle(m,privateMode=false) {
     case 'folder-file': if(!globalThis.QFFolder)throw Error('Folder support unavailable.');return QFFolder.read(m.id,folderServices);
     case 'folder-preview': if(!globalThis.QFFolder)return null;return QFFolder.preview(m.id,{...folderServices,localIndex:url=>previewIndex(url,privateMode)});
     case 'folder-config': previewIndexes.clear();await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;
-    case 'list': {const [files,ds,settings,recent]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto'),recentReferences()]);return {files:files.sort((a,b)=>b.time-a.time),downloads:ds,auto:settings.auto!==false,recent};}
+    case 'list': {const [files,ds,settings,recent]=await Promise.all([query('readonly',s=>s.getAll()),m.historyOnly===true?Promise.resolve([]):downloads().catch(()=>[]),api.storage.local.get('auto'),recentReferences()]);return {files:files.sort((a,b)=>b.time-a.time),downloads:ds,auto:settings.auto!==false,recent};}
     case 'cache': return cache(m);
     case 'cached': return cached(m.id);
     case 'history-manage': return manageHistory(m.id,m.action);
@@ -287,6 +355,7 @@ api.runtime.onMessage.addListener((m,sender,reply)=>{
   // Browser-provided tab context is authoritative; a toolbar popup has no sender.tab.
   const privateMode=api.extension?.inIncognitoContext===true||sender.tab?.incognito===true||
     (!sender.tab&&sender.url===api.runtime.getURL('popup.html')&&m?.privateMode===true);
-  handle(m,privateMode).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
+  const scope=JSON.stringify([privateMode,sender.tab?.id??null,sender.frameId??null,sender.documentId??sender.url??null]);
+  handle(m,privateMode,scope).then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e?.message||'Operation failed'}));
   return true;
 });

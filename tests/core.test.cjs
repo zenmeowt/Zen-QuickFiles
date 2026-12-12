@@ -128,3 +128,10 @@ test('file category filters classify common file extensions and MIME types',()=>
  assert.equal(C.fileCategory({name:'movie.mp4',type:'video/mp4'}),'media');
  assert.equal(C.fileCategory({name:'archive.zip',type:'application/zip'}),'other');
 });
+
+test('local directory index does not truncate at 250 files',()=>{
+ const html='<script>start("/Downloads");</script>'+Array.from({length:350},(_,i)=>'<script>addRow('+JSON.stringify(['file-'+i+'.txt','file-'+i+'.txt',0,1,'1 B',1700000000+i,'date']).slice(1,-1)+');</script>').join('');
+ const result=QFFolderIndex.parse(html);
+ assert.equal(result.files.length,350);assert.equal(result.limited,false);
+ assert.ok(result.files.some(x=>x.name==='file-0.txt'));
+});

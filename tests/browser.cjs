@@ -98,8 +98,9 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     const node=await panelNode();
     const g=await geometry(node,String(function(){
       const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};
-      const input=this.querySelector('input[type=search]'),svg=this.querySelector('[data-qf-icon=search]'),body=this.querySelector('.body'),top=this.querySelector('.top'),footer=this.querySelector('.footer');
-      return {panel:box(this),input:box(input),icon:box(svg),body:box(body),top:box(top),footer:box(footer),
+      const input=this.querySelector('input[type=search]'),svg=this.querySelector('[data-qf-icon=search]'),body=this.querySelector('.body'),top=this.querySelector('.top'),footer=this.querySelector('.footer'),scroll=this.querySelector('.main-scroll');
+      scroll.scrollTop=0;
+      return {panel:box(this),input:box(input),icon:box(svg),body:box(body),top:box(top),footer:box(footer),scroll:box(scroll),
         pad:parseFloat(getComputedStyle(input).paddingLeft),overflow:this.scrollWidth-this.clientWidth,bodyOverflow:body.scrollWidth-body.clientWidth,
         svgCount:this.querySelectorAll('svg[data-qf-icon]').length,viewBox:svg.getAttribute('viewBox')};
     }));
@@ -108,9 +109,9 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     assert.ok(Math.abs(g.icon.y+g.icon.h/2-g.input.y-g.input.h/2)<1,'Search icon not centered');
     assert.ok(g.input.x+g.pad-g.icon.x-g.icon.w>=8,'Search icon overlaps input text');
     assert.ok(g.overflow<=1&&g.bodyOverflow<=1,'Horizontal UI overflow '+JSON.stringify(g));
-    assert.ok(g.body.h>40&&g.top.y+g.top.h<=g.input.y&&g.body.y+g.body.h<=g.footer.y+1,'Picker sections overlap');
+    assert.ok(g.body.h>40&&g.top.y+g.top.h<=g.input.y&&g.scroll.y+g.scroll.h<=g.footer.y+1,'Picker sections overlap');
     assert.ok(g.footer.h<125,'Footer consumes too much of the picker: '+g.footer.h);
-    assert.ok(g.body.h/g.panel.h>.50,'File content should occupy most of the picker: '+JSON.stringify(g));
+    assert.ok((g.scroll.y+g.scroll.h-g.body.y)/g.panel.h>.50,'File content should occupy most of the picker: '+JSON.stringify(g));
   }
   const cached=n=>attr(n,'data-qf-key')?.startsWith('cached:');
   const ok=n=>attr(n,'data-qf-confirm')!==undefined;
@@ -453,7 +454,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   });
   console.log('PASS: multiple folder listings, independent removal and auto-connect opt-out');
   // Simulate optional folder backend failure; normal picker must still work.
-  await folderWorker.evaluate(()=>{QFFolder.list=async()=>{throw Error('Simulated folder access failure');};});
+  await folderWorker.evaluate(()=>{globalThis.originalFolderList=QFFolder.list;QFFolder.list=async()=>{throw Error('Simulated folder access failure');};});
   await page.locator('#direct').click();await waitNodes(cached,2);
   const folderError=await waitNodes(n=>n.nodeValue==='Simulated folder access failure');
   assert.ok(folderError.length);
@@ -488,8 +489,11 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
       if(i<12)await manageHistory(x.id,'pin');
     }
     await chrome.storage.local.set({auto:false,qfAppearance:{layout:'list',sort:'name'}});
-    downloads=async()=>Array.from({length:25},(_,i)=>({id:i+1000,name:'download-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}));
-    QFFolder.list=async()=>({status:'connected',name:'Pagination',connection:'test',choices:[{id:'test',name:'Pagination'}],files:Array.from({length:25},(_,i)=>({id:'folder-'+i,name:'folder-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}))});
+    downloads=async()=>Array.from({length:65},(_,i)=>({id:i+1000,name:'download-'+String(i).padStart(2,'0')+'.txt',type:'text/plain',size:10,time:100+i,thumb:null}));
+    QFFolder.list=globalThis.originalFolderList;
+    const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('Pagination',{create:true});
+    for(let i=0;i<275;i++)await dir.getFileHandle('folder-'+String(i).padStart(3,'0')+'.txt',{create:true});
+    await QFFolder.connect(dir);
   });
   // The earlier missing-target test intentionally removed #hidden.
   // Reload the website fixture to restore its original multiple-file input.
@@ -503,17 +507,19 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
       return {count:grid.querySelectorAll('.tile').length,more:more.textContent,hidden:more.hidden,first:grid.querySelector('.tile')?.getAttribute('aria-label')};
     }).replaceAll('SECTION',JSON.stringify(section)));
   }
-  await waitNodes(n=>attr(n,'data-qf-show-more')==='folder-file'&&attr(n,'hidden')===undefined);
+  async function waitCount(section,count){
+    for(let i=0;i<120;i++){const value=await pageState(section);if(value.count===count&&value.more!=='Loading…')return value;await page.waitForTimeout(100);}
+    throw Error('Pagination count did not settle: '+section+' expected '+count+' got '+JSON.stringify(await pageState(section)));
+  }
+  await waitCount('folder-file',10);await waitCount('download',10);
   for(const section of ['history','favorites','folder-file','download']){
     const initial=await pageState(section);
     assert.equal(initial.count,10,section+' initial count');
     await clickControl('data-qf-show-more',section);
-    assert.equal((await pageState(section)).count,section==='history'||section==='favorites'?12:20);
+    await waitCount(section,section==='history'||section==='favorites'?12:20);
     if(section==='folder-file'||section==='download'){
-      assert.equal((await pageState(section)).more,'Show 5 more');
       await clickControl('data-qf-show-more',section);
-      assert.equal((await pageState(section)).count,25);
-      assert.equal((await pageState(section)).hidden,true);
+      await waitCount(section,30);
     }
     await clickControl('data-qf-show-less',section);
     assert.equal((await pageState(section)).count,10);
@@ -526,12 +532,25 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickControl('data-qf-show-more','history');
   assert.equal(attr((await waitNodes(n=>cached(n)&&attr(n,'aria-label')==='page-23.txt'))[0],'aria-pressed'),'true','Pagination lost selection');
   await clickControl('data-qf-show-less','history');
-  await clickControl('data-qf-show-more','download');
-  await page.keyboard.press('Control+f');await page.keyboard.type('download-24');
-  assert.equal((await pageState('download')).count,1,'Search must include initially hidden files');
-  assert.equal((await pageState('download')).first,'download-24.txt');
+  await clickControl('data-qf-show-more','download');await waitCount('download',20);
+  await page.keyboard.press('Control+f');await page.keyboard.type('download-64');
+  assert.equal((await waitCount('download',1)).first,'download-64.txt');
+  await page.keyboard.press('Control+a');await page.keyboard.type('folder-274');
+  assert.equal((await waitCount('folder-file',1)).first,'folder-274.txt');
   await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
-  assert.equal((await pageState('download')).count,10,'Clearing search resets page limit');
+  await waitCount('download',10);await waitCount('folder-file',10);
+  // Scroll header and tools with file rows, but retain the attach footer.
+  const scrollGeometry=await geometry(await panelNode(),String(function(){
+    const scroll=this.querySelector('.main-scroll'),top=this.querySelector('.top'),footer=this.querySelector('.footer');
+    scroll.scrollTop=0;const y=top.getBoundingClientRect().y,fy=footer.getBoundingClientRect().y;
+    scroll.scrollTop=180;return {scroll:scroll.scrollTop,topMoved:top.getBoundingClientRect().y<y,footerStable:footer.getBoundingClientRect().y===fy};
+  }));
+  assert.ok(scrollGeometry.scroll>0&&scrollGeometry.topMoved&&scrollGeometry.footerStable,'Toolbar and list must scroll together');
+  for(const viewport of [{width:1920,height:1080},{width:800,height:480},{width:1280,height:720}]){
+    await page.setViewportSize(viewport);await page.waitForTimeout(250);
+    const stable=await geometry(await panelNode(),String(function(){const r=this.getBoundingClientRect();return {w:r.width,h:r.height,resize:this.hasAttribute('data-resizing'),overflow:this.scrollWidth-this.clientWidth};}));
+    assert.ok(stable.w>0&&stable.h>0&&!stable.resize&&stable.overflow<=1,'Picker failed viewport transition');
+  }
   await page.keyboard.press('Escape');await host.waitFor({state:'detached'});
   console.log('PASS: all four file sections paginate independently and search includes hidden pages');
 

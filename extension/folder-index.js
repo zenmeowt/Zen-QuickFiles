@@ -6,7 +6,7 @@
   const safeName=n=>typeof n==='string'&&n.length>0&&n!=='.'&&n!=='..'&&!/[\\/:*\x00-\x1f]/.test(n);
   function parse(html){
     if(typeof html!=='string'||!/<script>\s*start\(/.test(html))throw Error('The path did not return a browser directory listing.');
-    const files=[];let limited=false;
+    const files=[];
     for(const match of html.matchAll(/<script>\s*addRow\((.*?)\);?\s*<\/script>/gs)){
       let row;
       try{row=JSON.parse('['+match[1]+']');}catch{continue;}
@@ -17,8 +17,7 @@
       files.push({name,size,time:time*1000,type:C.mime(name),relative:name,thumb:null});
     }
     files.sort((a,b)=>b.time-a.time||a.name.localeCompare(b.name));
-    if(files.length>250)limited=true;
-    return {files:files.slice(0,250),limited};
+    return {files,limited:false};
   }
   async function allowed(){
     try{
