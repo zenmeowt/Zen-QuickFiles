@@ -6,17 +6,22 @@
     choose.disabled=renew.disabled=remove.disabled=pathButton.disabled=pathInput.disabled=true;
     return;
   }
-  let record=null,busy=false;
+  let record=null,busy=false;const choice=$('folder-choice');
   const supported=typeof window.showDirectoryPicker==='function';
   const pathSupported=!!api.offscreen;
   $('path-mode').hidden=!pathSupported;
   async function refresh(){
-    const status=await QFFolder.info();record=await QFFolder.get();
+    const all=await QFFolder.connections(),selected=choice.value;
+    choice.replaceChildren();
+    for(const x of all){const option=document.createElement('option');option.value=x.id;option.textContent=x.name||x.handle?.name||'Folder';choice.append(option);}
+    if(all.some(x=>x.id===selected))choice.value=selected;
+    choice.disabled=!all.length||busy;record=await QFFolder.get(choice.value||undefined);
+    const status=await QFFolder.info(record?.id);
     $('connection').textContent=status.status==='connected'?'Connected: '+status.name+(status.mode==='path'?' · local path':''):
       status.status==='permission'?'Permission needed: '+status.name:'No folder connected.';
     $('live-note').textContent=supported?'Some sensitive folders, including the default Downloads folder, may be blocked by the browser.':
       'Live folder picker unavailable in this browser.'+(pathSupported?' Connect by local path below.':' Use normal Browse files.');
-    choose.hidden=!supported;choose.disabled=!supported||busy;choose.textContent=record?'Change folder':'Choose folder';
+    choose.hidden=!supported;choose.disabled=!supported||busy;choose.textContent='Add folder';
     renew.hidden=!supported||status.status!=='permission'||!record?.handle;renew.disabled=busy;
     remove.hidden=!record;remove.disabled=busy;pathButton.disabled=busy;
   }
@@ -39,6 +44,7 @@
     if(await record.handle.requestPermission({mode:'read'})!=='granted')throw Error('Read permission was not granted.');
     message.textContent='Folder access restored.';
   });});
-  remove.addEventListener('click',e=>{if(e.isTrusted)run(async()=>{await QFFolder.disconnect();message.textContent='Folder disconnected. Original files unchanged.';});});
+  remove.addEventListener('click',e=>{if(e.isTrusted)run(async()=>{await QFFolder.disconnect(record?.id);message.textContent='Folder disconnected. Original files unchanged.';});});
+  choice.addEventListener('change',()=>refresh().catch(e=>message.textContent=e.message));
   refresh().catch(e=>message.textContent=e.message);
 })();

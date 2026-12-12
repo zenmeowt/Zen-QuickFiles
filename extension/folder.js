@@ -32,24 +32,50 @@
     });
   }
   let cleanupPromise;
-  async function get(){await (cleanupPromise ||= cleanup().catch(e=>{cleanupPromise=null;throw e;}));return transaction('readonly',s=>s.get('active'));}
+  async function connections(){
+    await (cleanupPromise ||= cleanup().catch(e=>{cleanupPromise=null;throw e;}));
+    const all=await transaction('readonly',s=>s.getAll());
+    return all.filter(x=>x&&x.kind!=='snapshot'&&typeof x.id==='string'&&(x.kind==='path'||x.handle));
+  }
+  async function get(id){const all=await connections();return id===undefined?all[0]:all.find(x=>x.id===id);}
+  async function add(record){
+    const d=await db();
+    return new Promise((resolve,reject)=>{
+      const tx=d.transaction('connection','readwrite'),s=tx.objectStore('connection'),req=s.getAll();
+      let error;
+      req.onsuccess=()=>{
+        const all=req.result.filter(x=>x&&x.kind!=='snapshot'&&(x.kind==='path'||x.handle));
+        if(all.length>=6){error=Error('Connect up to 6 folders. Disconnect one first.');tx.abort();return;}
+        if(record.kind==='path'&&all.some(x=>x.url===record.url)){error=Error('This folder is already connected.');tx.abort();return;}
+        s.put(record,'folder:'+record.id);
+      };
+      tx.oncomplete=()=>resolve(record);tx.onerror=tx.onabort=()=>reject(error||tx.error||Error('Folder connection failed.'));
+    });
+  }
   async function connectPath(path){
     if(!globalThis.QFFolderIndex)throw Error('Local-path support unavailable.');
     const url=QFFolderIndex.directoryURL(path);
     await QFFolderIndex.list(url); // validate permission and directory before saving
     const record={id:crypto.randomUUID(),kind:'path',url,name:C.name(path.replace(/[\\/]+$/,''))};
-    await transaction('readwrite',s=>s.put(record,'active'));return record;
+    return add(record);
   }
   async function connect(handle){
     if(handle?.kind!=='directory'||typeof handle.queryPermission!=='function')throw Error('This browser cannot retain a local folder connection.');
     if(await handle.queryPermission({mode:'read'})!=='granted')throw Error('Read permission was not granted.');
     const record={id:crypto.randomUUID(),handle};
-    await transaction('readwrite',s=>s.put(record,'active'));
-    return record;
+    return add(record);
   }
-  const disconnect=()=>transaction('readwrite',s=>s.delete('active'));
-  async function info(){
-    const record=await get();
+  async function disconnect(id){
+    const record=await get(id);if(!record)return;
+    const d=await db();
+    await new Promise((resolve,reject)=>{
+      const tx=d.transaction('connection','readwrite'),s=tx.objectStore('connection'),req=s.openCursor();
+      req.onsuccess=()=>{const cursor=req.result;if(!cursor)return;if(cursor.value?.id===record.id)cursor.delete();cursor.continue();};
+      tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Disconnect failed.'));
+    });
+  }
+  async function info(id){
+    const record=await get(id);
     if(!record)return {status:'disconnected',name:''};
     if(record.kind==='path')return {status:'connected',name:record.name,mode:'path'};
     if(!record.handle||typeof record.handle.queryPermission!=='function')return {status:'permission',name:record.handle?.name||'Selected folder'};
@@ -68,15 +94,16 @@
       return 'data:image/jpeg;base64,'+C.base64(new Uint8Array(await blob.arrayBuffer()));
     }catch{return null;}finally{img?.close();}
   }
-  async function list({localIndex}={}){
-    const status=await info();
+  async function list({localIndex}={},id){
+    const all=await connections(), choices=all.map(x=>({id:x.id,name:x.name||x.handle?.name||'Folder'}));
+    const record=all.find(x=>x.id===id)||all[0];
+    const status={...(record?await info(record.id):{status:'disconnected',name:''}),connection:record?.id,choices};
     if(status.status!=='connected')return {...status,files:[],limited:false};
-    const record=await get();
     if(record?.kind==='path'){
       if(typeof localIndex!=='function')throw Error('Local directory support unavailable.');
       const result=await localIndex(record.url);
-      if((await get())?.id!==record.id)return {status:'disconnected',name:'',files:[],limited:false};
-      return {...status,limited:result.limited,files:result.files.map(item=>({...item,id:JSON.stringify([record.id,[item.name],item.time,item.size])}))};
+      if(!await get(record.id))return {status:'disconnected',name:'',files:[],limited:false,choices};
+      return {...status,limited:result.limited,files:result.files.map(item=>({...item,folderName:status.name,id:JSON.stringify([record.id,[item.name],item.time,item.size])}))};
     }
     if(!record?.handle||await record.handle.queryPermission({mode:'read'})!=='granted')return {...status,status:'permission',files:[],limited:false};
     const files=[];let visited=0,limited=false;const deadline=Date.now()+7000;
@@ -97,7 +124,7 @@
           if(/\.(crdownload|part|tmp)$/i.test(name))continue;
           try{
             const file=await handle.getFile(), parts=[...path,name];
-            files.push({id:JSON.stringify([record.id,parts,file.lastModified,file.size]),name,type:file.type||C.mime(name),size:file.size,time:file.lastModified,relative:parts.join('/'),thumb:null});
+            files.push({id:JSON.stringify([record.id,parts,file.lastModified,file.size]),name,type:file.type||C.mime(name),size:file.size,time:file.lastModified,relative:parts.join('/'),folderName:status.name,thumb:null});
           }catch{}
         }
       }catch(e){
@@ -107,8 +134,7 @@
     if(visited>=MAX_SCAN||files.length>MAX_RESULTS||Date.now()>deadline)limited=true;
     files.sort((a,b)=>b.time-a.time||a.relative.localeCompare(b.relative));
     const selected=files.slice(0,MAX_RESULTS);
-    const active=await get();
-    if(active?.id!==record.id)return {status:'disconnected',name:'',files:[],limited:false};
+    if(!await get(record.id))return {status:'disconnected',name:'',files:[],limited:false,choices};
     return {...status,files:selected,limited};
   }
   async function resolve(id,{localIndex}={}){
@@ -119,7 +145,7 @@
     if(!Array.isArray(parts)||!parts.length||parts.length>MAX_DEPTH+1||
       parts.some(p=>typeof p!=='string'||!p||p==='.'||p==='..'||/[\\/\0]/.test(p))||
       !Number.isFinite(modified)||!Number.isInteger(size)||size<0)throw Error('Invalid folder file.');
-    const record=await get();
+    const record=typeof connection==='string'?await get(connection):null;
     if(!record||record.id!==connection)throw Error('Folder access expired. Reconnect the folder.');
     if(record.kind==='path'){
       if(parts.length!==1||!QFFolderIndex.safeName(parts[0])||typeof localIndex!=='function')throw Error('Invalid local folder file.');
@@ -142,7 +168,7 @@
     if(item.size>MAX_FILE)throw Error('File exceeds 32 MB. Use Browse files.');
     const data=file?C.base64(new Uint8Array(await file.arrayBuffer())):(await services.localRead(url)).data;
     if(C.bytes(data).length!==item.size)throw Error('File size changed. Refresh and select again.');
-    if((await get())?.id!==record.id)throw Error('Folder connection changed. Select the file again.');
+    if(!await get(record.id))throw Error('Folder connection changed. Select the file again.');
     return {name:item.name,type:item.type,data};
   }
   async function preview(id,services={}){
@@ -151,7 +177,7 @@
     const blob=file||new Blob([C.bytes((await services.localRead(url,8*1024*1024)).data)],{type:item.type});
     if(blob.size!==item.size)return null;
     const result=await thumbnail(blob);
-    return (await get())?.id===record.id?result:null;
+    return await get(record.id)?result:null;
   }
-  globalThis.QFFolder={get,connect,connectPath,disconnect,info,list,read,preview,cleanup};
+  globalThis.QFFolder={get,connections,connect,connectPath,disconnect,info,list,read,preview,cleanup};
 })();

@@ -78,5 +78,30 @@
       clear:()=>entries.clear()
     };
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory};
+  // Optional search tokens: type:image, ext:png, folder:downloads,
+  // size:>5mb, before:2026-01-01, after:2026-01-01. Plain text stays unchanged.
+  function searchFilter(query){
+    const terms=String(query||'').toLowerCase().match(/(?:[^\s"]+|"[^"]*")+/g)||[];
+    const typed=terms.some(t=>/^(type|ext|folder|size|before|after):/.test(t));
+    if(!typed){const q=String(query||'').trim().toLowerCase();return x=>(x.relative||x.name).toLowerCase().includes(q);}
+    return x=>terms.every(raw=>{
+      const t=raw.replace(/"/g,''),at=t.indexOf(':'),key=t.slice(0,at),value=t.slice(at+1);
+      if(key==='type')return (x.type||'').toLowerCase().startsWith(value);
+      if(key==='ext')return x.name.toLowerCase().endsWith('.'+value.replace(/^\./,''));
+      if(key==='folder')return (x.folderName||x.relative||'').toLowerCase().includes(value);
+      if(key==='size'){
+        const m=value.match(/^(>=|<=|>|<|=)?(\d+(?:\.\d+)?)(b|kb|mb|gb)?$/);
+        if(!m)return false;
+        const n=Number(m[2])*({b:1,kb:1024,mb:1048576,gb:1073741824}[m[3]||'b']);
+        return ({'>':x.size>n,'<':x.size<n,'>=':x.size>=n,'<=':x.size<=n,'=':x.size===n})[m[1]||'='];
+      }
+      if(key==='before'||key==='after'){
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+        const date=Date.parse(value+'T00:00:00');
+        return Number.isFinite(date)&&(key==='before'?x.time<date:x.time>=date);
+      }
+      return (x.relative||x.name).toLowerCase().includes(t);
+    });
+  }
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter};
 })();

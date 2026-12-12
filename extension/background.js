@@ -3,7 +3,7 @@ if (!globalThis.QFCore) importScripts('core.js');
 // Optional folder support must never prevent the core worker from starting.
 try{if(typeof importScripts==='function'){if(!globalThis.QFFolderIndex)importScripts('folder-index.js');if(!globalThis.QFFolder)importScripts('folder.js');}}catch(e){console.warn('QuickFiles folder support unavailable',e);}
 const api=globalThis.browser || chrome, C=QFCore;
-const MAX_CACHE=16*1024*1024, MAX_TOTAL=64*1024*1024, MAX_FILE=32*1024*1024;
+const MAX_CACHE=16*1024*1024, MAX_TOTAL=64*1024*1024, MAX_FILE=32*1024*1024, MAX_FAVORITES=12;
 let dbPromise, wasmPromise, offscreenPromise, writes=Promise.resolve();
 function db() {
   if (!dbPromise) dbPromise=new Promise((resolve,reject)=>{
@@ -83,15 +83,68 @@ async function cache(m) {
   const entry={id,name:filename,type:resolved,size:b.length,time:Date.now(),thumb};
   return serial(async()=>{
     // Metadata-only enumeration and atomic metadata/payload eviction.
-    const all=(await query('readonly',s=>s.getAll())).filter(x=>x.id!==id).sort((a,b)=>b.time-a.time);
-    let sum=entry.size,count=1; const remove=[];
-    for(const x of all){if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}}
+    const all=await query('readonly',s=>s.getAll());
+    const previous=all.find(x=>x.id===id);
+    entry.favorite=previous?.favorite===true;
+    let sum=entry.favorite?0:entry.size,count=entry.favorite?0:1;const remove=[];
+    for(const x of all.filter(x=>x.id!==id&&!x.favorite).sort((a,b)=>b.time-a.time)){
+      if(count>=12||sum+x.size>MAX_TOTAL)remove.push(x.id);else{sum+=x.size;count++;}
+    }
     await query('readwrite',(s,t)=>{
       const payloads=t.objectStore('payloads');
       for(const k of remove){s.delete(k);payloads.delete(k);}
       s.put(entry);payloads.put({id,bytes:b});
     },['files','payloads']);
     return entry;
+  });
+}
+// Favorite files have a separate bounded budget; unpinning applies normal eviction.
+async function manageHistory(id,action){
+  if(typeof id!=='string'||id.length>512||!['pin','unpin','delete'].includes(action))throw Error('Invalid history action');
+  return serial(async()=>{
+    const all=await query('readonly',s=>s.getAll()),entry=all.find(x=>x.id===id);
+    if(!entry)throw Error('File is no longer in history.');
+    const remove=[];
+    if(action==='delete')remove.push(id);
+    else if(action==='pin'){
+      const pinned=all.filter(x=>x.favorite&&x.id!==id);
+      if(pinned.length>=MAX_FAVORITES||pinned.reduce((sum,x)=>sum+x.size,entry.size)>MAX_TOTAL)throw Error('Favorites limit: 12 files or 64 MB.');
+      entry.favorite=true;
+    }else{
+      entry.favorite=false;
+      let count=0,total=0;
+      for(const x of all.filter(x=>!x.favorite).sort((a,b)=>b.time-a.time)){
+        if(count>=12||total+x.size>MAX_TOTAL)remove.push(x.id);else{count++;total+=x.size;}
+      }
+    }
+    await query('readwrite',(s,t)=>{
+      for(const key of remove){s.delete(key);t.objectStore('payloads').delete(key);}
+      if(!remove.includes(id))s.put(entry);
+    },['files','payloads']);
+    if(action==='delete')await forgetRecent('cached',id);
+    return true;
+  });
+}
+async function recentReferences(){
+  const {qfRecent}=await api.storage.local.get('qfRecent');
+  return Array.isArray(qfRecent)?qfRecent.filter(x=>x&&['cached','folder-file','download'].includes(x.source)).slice(0,30):[];
+}
+async function forgetRecent(source,id){
+  const recent=await recentReferences();
+  await api.storage.local.set({qfRecent:recent.filter(x=>x.source!==source||x.id!==id)});
+}
+async function remember(items){
+  if(!Array.isArray(items)||items.length>50)throw Error('Invalid recent files');
+  const valid=items.filter(x=>x&&(['cached','folder-file'].includes(x.source)&&typeof x.id==='string'&&x.id.length<=16384||x.source==='download'&&Number.isInteger(x.id)));
+  return serial(async()=>{
+    const next=await recentReferences();
+    for(const x of valid){
+      const i=next.findIndex(y=>y.source===x.source&&y.id===x.id);
+      if(i>=0)next.splice(i,1);
+      next.unshift({source:x.source,id:x.id,time:Date.now()});
+    }
+    await api.storage.local.set({qfRecent:next.slice(0,30)});
+    return true;
   });
 }
 // Bounded, per-mode in-memory cache. Never persist private download icons.
@@ -186,18 +239,28 @@ async function handle(m,privateMode=false) {
   // Never send private history operations to the persistent database.
   if(privateMode){
     if(m?.op==='list')return {files:[],downloads:await downloads(true).catch(()=>[]),auto:false};
-    if(['cache','cached','clear','auto','folder-config'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
+    if(['cache','cached','clear','auto','folder-config','history-manage','remember','recent-clear'].includes(m?.op))throw Error('This operation is unavailable in private browsing. Use the private picker or a regular window.');
   }
   switch(m?.op){
     case 'clipboard': return clipboard();
-    case 'folder-list': previewIndexes.clear();return globalThis.QFFolder?QFFolder.list(folderServices):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
+    case 'folder-list': previewIndexes.clear();return globalThis.QFFolder?QFFolder.list(folderServices,m.connection):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
     case 'folder-file': if(!globalThis.QFFolder)throw Error('Folder support unavailable.');return QFFolder.read(m.id,folderServices);
     case 'folder-preview': if(!globalThis.QFFolder)return null;return QFFolder.preview(m.id,{...folderServices,localIndex:url=>previewIndex(url,privateMode)});
     case 'folder-config': previewIndexes.clear();await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;
-    case 'list': {const [files,ds,settings]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto')]);return {files:files.sort((a,b)=>b.time-a.time),downloads:ds,auto:settings.auto!==false};}
+    case 'list': {const [files,ds,settings,recent]=await Promise.all([query('readonly',s=>s.getAll()),downloads().catch(()=>[]),api.storage.local.get('auto'),recentReferences()]);return {files:files.sort((a,b)=>b.time-a.time),downloads:ds,auto:settings.auto!==false,recent};}
     case 'cache': return cache(m);
     case 'cached': return cached(m.id);
-    case 'clear': return serial(()=>query('readwrite',(s,t)=>{s.clear();t.objectStore('payloads').clear();},['files','payloads']));
+    case 'history-manage': return manageHistory(m.id,m.action);
+    case 'remember': return remember(m.items);
+    case 'recent-clear': return serial(()=>api.storage.local.set({qfRecent:[]}));
+    case 'clear': return serial(async()=>{
+      await query('readwrite',(s,t)=>{
+        const req=s.openCursor();
+        req.onsuccess=()=>{const c=req.result;if(!c)return;if(!c.value.favorite){t.objectStore('payloads').delete(c.key);c.delete();}c.continue();};
+      },['files','payloads']);
+      const recent=await recentReferences();
+      await api.storage.local.set({qfRecent:recent.filter(x=>x.source!=='cached')});
+    });
     case 'auto': await api.storage.local.set({auto:m.value===true});return true;
     case 'download': return readDownload(m.id,privateMode);
     case 'show': await findDownload(m.id,privateMode);await api.downloads.show(m.id);return true;

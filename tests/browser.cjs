@@ -413,6 +413,35 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   await clickNode((await waitNodes(cached,2))[0]);await clickNode((await waitNodes(ok))[0]);await host.waitFor({state:'detached'});
   assert.equal(await page.locator('#direct').evaluate(n=>n.files.length),1);
   console.log('PASS: disabled native directory API and folder failure isolation');
+  const managementPage=await context.newPage();
+  try{
+    await managementPage.goto(origin+'/popup.html');
+    const result=await managementPage.evaluate(async()=>{
+      const send=async(op,args={})=>{const r=await chrome.runtime.sendMessage({op,...args});if(!r.ok)throw Error(r.error);return r.value;};
+      const file=await send('cache',{name:'favorite-fixture.txt',type:'text/plain',data:'YWJj'});
+      await send('history-manage',{id:file.id,action:'pin'});
+      await send('remember',{items:[{source:'cached',id:file.id}]});
+      const before=await send('list');
+      await send('clear');
+      const kept=await send('cached',{id:file.id});
+      await send('history-manage',{id:file.id,action:'delete'});
+      const after=await send('list');
+      return {favorite:before.files.some(x=>x.id===file.id&&x.favorite),recent:before.recent.some(x=>x.id===file.id),bytes:kept.data,deleted:!after.files.some(x=>x.id===file.id)};
+    });
+    assert.deepEqual(result,{favorite:true,recent:true,bytes:'YWJj',deleted:true});
+  }finally{await managementPage.close();}
+  console.log('PASS: persistent favorites, recent references, clear preservation and individual deletion');
+  await folderWorker.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory();
+    const a=await QFFolder.connect(await root.getDirectoryHandle('FolderA',{create:true}));
+    const b=await QFFolder.connect(await root.getDirectoryHandle('FolderB',{create:true}));
+    const all=await QFFolder.connections();
+    if(!all.some(x=>x.id===a.id)||!all.some(x=>x.id===b.id))throw Error('Multiple folder connections not retained');
+    await QFFolder.disconnect(a.id);
+    if(await QFFolder.get(a.id)||!await QFFolder.get(b.id))throw Error('Disconnect removed wrong folder');
+    await QFFolder.disconnect(b.id);
+  });
+  console.log('PASS: independent multiple folder connections and removal');
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});

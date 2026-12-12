@@ -89,7 +89,7 @@ test('private messages never access persistent history; download modes cannot cr
  const send=(op,fields={},sender={id:'test',tab:{incognito:true}})=>new Promise(resolve=>listener({op,...fields},sender,resolve));
  const listed=await send('list');assert.equal(listed.ok,true);assert.equal(listed.value.files.length,0);
  assert.equal(listed.value.downloads.map(x=>x.id).join(','),'2');
- for(const op of ['cache','cached','clear','auto','folder-config'])assert.equal((await send(op)).ok,false);
+ for(const op of ['cache','cached','clear','auto','folder-config','history-manage','remember','recent-clear'])assert.equal((await send(op)).ok,false);
  assert.equal((await send('show',{id:1})).ok,false);
  assert.equal((await send('download',{id:1})).ok,false);
  assert.equal((await send('show',{id:2})).ok,true);
@@ -99,4 +99,13 @@ test('private messages never access persistent history; download modes cannot cr
  const popup={id:'test',url:'extension://test/popup.html'};
  assert.equal((await send('list',{privateMode:true},popup)).value.downloads[0].id,2);
  assert.deepEqual(shown,[2,1]);
+});
+
+test('advanced search combines metadata filters without changing plain text search',()=>{
+ const item={name:'My Logo.png',relative:'Design/My Logo.png',folderName:'Downloads',type:'image/png',size:6*1048576,time:Date.parse('2026-07-01T00:00:00')};
+ assert.equal(C.searchFilter('my logo')(item),true);
+ assert.equal(C.searchFilter('ext:png type:image folder:downloads size:>5mb after:2026-01-01')(item),true);
+ assert.equal(C.searchFilter('ext:jpg')(item),false);
+ assert.equal(C.searchFilter('size:<1mb')(item),false);
+ assert.equal(C.searchFilter('before:2026-01-01')(item),false);
 });
