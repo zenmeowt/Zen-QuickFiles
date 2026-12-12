@@ -223,6 +223,8 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   const origin=workerURL.slice(0,workerURL.lastIndexOf('/'));
   const popupPage=await context.newPage();
   try{
+    // Simulate the tiny viewport a browser can use before measuring its action popup.
+    await popupPage.setViewportSize({width:35,height:100});
     await popupPage.goto(origin+'/popup.html');
     const popupCDP=await context.newCDPSession(popupPage);
     await popupCDP.send('DOM.enable');
@@ -246,6 +248,23 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     const {root:popupRoot}=await popupCDP.send('DOM.getDocument',{depth:-1,pierce:true});
     const input=find(popupRoot,n=>attr(n,'aria-label')==='Search files')[0];
     assert.ok(input,'Toolbar search missing');
+    const popupPanel=find(popupRoot,n=>attr(n,'role')==='dialog'&&attr(n,'aria-label')==='Zen QuickFiles')[0];
+    assert.ok(popupPanel,'Toolbar panel missing');
+    const {object:panelObject}=await popupCDP.send('DOM.resolveNode',{nodeId:popupPanel.nodeId});
+    try{
+      async function assertPopupSize(){
+        const r=await popupCDP.send('Runtime.callFunctionOn',{
+          objectId:panelObject.objectId,
+          functionDeclaration:'function(){const p=this.getBoundingClientRect(),a=document.querySelector("#app").getBoundingClientRect(),h=document.documentElement.getBoundingClientRect();return [p.width,p.height,a.width,a.height,h.width,h.height];}',
+          returnByValue:true
+        });
+        assert.deepEqual(r.result.value,[460,570,460,570,460,570],'Toolbar popup must keep its intrinsic size independent of the initial viewport');
+      }
+      await assertPopupSize();
+      await popupPage.setViewportSize({width:460,height:570});
+      await assertPopupSize();
+    }finally{await popupCDP.send('Runtime.releaseObject',{objectId:panelObject.objectId});}
+    console.log('PASS: toolbar popup intrinsic dimensions at tiny and normal viewports');
     const {object:searchObject}=await popupCDP.send('DOM.resolveNode',{nodeId:input.nodeId});
     async function popupTileCount(){
       const r=await popupCDP.send('Runtime.callFunctionOn',{objectId:searchObject.objectId,functionDeclaration:'function(){return this.getRootNode().querySelectorAll(".tile").length;}',returnByValue:true});
