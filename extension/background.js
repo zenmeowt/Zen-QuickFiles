@@ -220,6 +220,17 @@ const folderServices={
   localIndex:url=>authorizedLocal('folder-index',{url}),
   localRead:(url,maxBytes=MAX_FILE)=>authorizedLocal('read-local',{url,maxBytes})
 };
+let autoFolderPromise;
+async function tryAutoDownloads(){
+  if(!api.offscreen?.createDocument||!globalThis.QFFolderIndex||!globalThis.QFFolder)return;
+  if(!autoFolderPromise)autoFolderPromise=(async()=>{
+    if((await QFFolder.connections()).length||await QFFolder.autoDisabled()||!await QFFolderIndex.allowed())return;
+    const records=await api.downloads.search({state:'complete',limit:200,orderBy:['-startTime']});
+    const path=C.downloadsFolder(records);
+    if(path)await QFFolder.connectPath(path,{localIndex:folderServices.localIndex,automatic:true});
+  })().catch(()=>{}).finally(()=>{autoFolderPromise=null;});
+  await autoFolderPromise;
+}
 // Only thumbnail lookups may reuse directory metadata briefly. Explicit
 // refresh and attachment always revalidate against the actual directory.
 const previewIndexes=new Map();
@@ -243,7 +254,11 @@ async function handle(m,privateMode=false) {
   }
   switch(m?.op){
     case 'clipboard': return clipboard();
-    case 'folder-list': previewIndexes.clear();return globalThis.QFFolder?QFFolder.list(folderServices,m.connection):{status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
+    case 'folder-list':
+      previewIndexes.clear();
+      if(!globalThis.QFFolder)return {status:'error',error:'Folder support unavailable. Clipboard and downloads still work.',files:[]};
+      if(!privateMode)await tryAutoDownloads();
+      return QFFolder.list(folderServices,m.connection);
     case 'folder-file': if(!globalThis.QFFolder)throw Error('Folder support unavailable.');return QFFolder.read(m.id,folderServices);
     case 'folder-preview': if(!globalThis.QFFolder)return null;return QFFolder.preview(m.id,{...folderServices,localIndex:url=>previewIndex(url,privateMode)});
     case 'folder-config': previewIndexes.clear();await api.tabs.create({url:api.runtime.getURL('folder.html')});return true;

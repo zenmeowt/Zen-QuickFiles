@@ -405,6 +405,20 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     await folderWorker.evaluate(async()=>QFFolder.disconnect());
   }finally{await localSetup.close();}
   console.log('PASS: real local path listing, large file metadata, selected bytes, no imported copies or folder upload control');
+  await folderWorker.evaluate(async()=>{
+    const root=await navigator.storage.getDirectory(),dirA=await root.getDirectoryHandle('FolderA',{create:true}),dirB=await root.getDirectoryHandle('FolderB',{create:true});
+    for(const [dir,name] of [[dirA,'folder-a.txt'],[dirB,'folder-b.txt']]){
+      const h=await dir.getFileHandle(name,{create:true}),w=await h.createWritable();await w.write(name);await w.close();
+    }
+    const a=await QFFolder.connect(dirA),b=await QFFolder.connect(dirB);
+    const x=await QFFolder.list(folderServices,a.id),y=await QFFolder.list(folderServices,b.id);
+    if(!x.files.some(f=>f.name==='folder-a.txt')||x.files.some(f=>f.name==='folder-b.txt')||!y.files.some(f=>f.name==='folder-b.txt')||x.choices.length!==2)throw Error('Folder switching failed');
+    await QFFolder.disconnect(a.id);
+    if(await QFFolder.get(a.id)||!await QFFolder.get(b.id))throw Error('Disconnect removed wrong folder');
+    await QFFolder.disconnect(b.id);
+    if(!await QFFolder.autoDisabled())throw Error('Manual disconnect did not prevent automatic reconnection');
+  });
+  console.log('PASS: multiple folder listings, independent removal and auto-connect opt-out');
   // Simulate optional folder backend failure; normal picker must still work.
   await folderWorker.evaluate(()=>{QFFolder.list=async()=>{throw Error('Simulated folder access failure');};});
   await page.locator('#direct').click();await waitNodes(cached,2);
@@ -415,6 +429,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
   console.log('PASS: disabled native directory API and folder failure isolation');
   const managementPage=await context.newPage();
   try{
+    await folderWorker.evaluate(()=>chrome.storage.local.set({auto:false}));
     await managementPage.goto(origin+'/popup.html');
     const result=await managementPage.evaluate(async()=>{
       const send=async(op,args={})=>{const r=await chrome.runtime.sendMessage({op,...args});if(!r.ok)throw Error(r.error);return r.value;};
@@ -431,17 +446,7 @@ const html='<!doctype html><meta charset="utf-8"><input id="direct" type="file">
     assert.deepEqual(result,{favorite:true,recent:true,bytes:'YWJj',deleted:true});
   }finally{await managementPage.close();}
   console.log('PASS: persistent favorites, recent references, clear preservation and individual deletion');
-  await folderWorker.evaluate(async()=>{
-    const root=await navigator.storage.getDirectory();
-    const a=await QFFolder.connect(await root.getDirectoryHandle('FolderA',{create:true}));
-    const b=await QFFolder.connect(await root.getDirectoryHandle('FolderB',{create:true}));
-    const all=await QFFolder.connections();
-    if(!all.some(x=>x.id===a.id)||!all.some(x=>x.id===b.id))throw Error('Multiple folder connections not retained');
-    await QFFolder.disconnect(a.id);
-    if(await QFFolder.get(a.id)||!await QFFolder.get(b.id))throw Error('Disconnect removed wrong folder');
-    await QFFolder.disconnect(b.id);
-  });
-  console.log('PASS: independent multiple folder connections and removal');
+
  }finally{
   if(context)await context.close();
   server.close();await rm(profile,{recursive:true,force:true});

@@ -103,5 +103,18 @@
       return (x.relative||x.name).toLowerCase().includes(t);
     });
   }
-  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter};
+  // The downloads API exposes completed file paths, not the configured default
+  // directory. Infer only an unambiguous conventional user Downloads folder.
+  function downloadsFolder(records){
+    const candidates=new Set();
+    for(const record of records||[]){
+      if(!record||record.incognito===true||record.state!=='complete'||record.exists===false||typeof record.filename!=='string')continue;
+      const p=record.filename.replace(/\\/g,'/');
+      const parent=p.slice(0,p.lastIndexOf('/'));
+      if(!/^(?:[a-z]:\/Users\/[^/]+\/Downloads|\/(?:home|Users)\/[^/]+\/Downloads)$/i.test(parent))continue;
+      try{fileURL(parent);candidates.add(parent);}catch{}
+    }
+    return candidates.size===1?[...candidates][0]:null;
+  }
+  globalThis.QFCore={name,mime,accept,fileURL,bytes,base64,header,size,normalizePrefs,sortItems,privateHistory,searchFilter,downloadsFolder};
 })();

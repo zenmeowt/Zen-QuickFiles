@@ -109,3 +109,13 @@ test('advanced search combines metadata filters without changing plain text sear
  assert.equal(C.searchFilter('size:<1mb')(item),false);
  assert.equal(C.searchFilter('before:2026-01-01')(item),false);
 });
+
+test('automatic Downloads detection uses only unambiguous conventional regular download paths',()=>{
+ const record=filename=>({filename,state:'complete',exists:true,incognito:false});
+ assert.equal(C.downloadsFolder([record('C:\\Users\\Me\\Downloads\\a.png'),record('C:\\Users\\Me\\Desktop\\b.png')]),'C:/Users/Me/Downloads');
+ assert.equal(C.downloadsFolder([record('/home/me/Downloads/a.png')]),'/home/me/Downloads');
+ assert.equal(C.downloadsFolder([record('/home/me/Documents/a.png')]),null);
+ assert.equal(C.downloadsFolder([record('/tmp/Downloads/a.png')]),null);
+ assert.equal(C.downloadsFolder([record('/home/me/Downloads/a.png'),record('/home/other/Downloads/b.png')]),null);
+ assert.equal(C.downloadsFolder([{...record('/home/me/Downloads/a.png'),incognito:true}]),null);
+});

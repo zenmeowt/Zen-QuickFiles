@@ -102,7 +102,7 @@
     const manageBar=el('div','line'),manageLabel=el('span','folder-note','Select a history file');
     const pin=button('Pin',()=>manageItem(managed?.favorite?'unpin':'pin'),'small'),remove=button('Delete',()=>manageItem('delete'),'small');
     pin.setAttribute('data-qf-pin','');remove.setAttribute('data-qf-delete','');
-    manageBar.append(manageLabel,pin,remove);manageBar.hidden=true;
+    manageBar.append(manageLabel,pin,remove);manageBar.hidden=true;pin.disabled=remove.disabled=true;
     const folderChoices=el('div','line');
     body.append(management,manageBar,clipTitle,clip,favoriteTitle,favoriteGrid,folderTitle,folderTools,folderChoices,folderGrid,downTitle,down);panel.append(body);
     const status=el('div','status');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
@@ -110,7 +110,7 @@
     const file=el('input');file.type='file';file.multiple=true;file.hidden=true;panel.append(file);
     
     actions.append(button('Add to history',()=>{if(!busy&&!autoCapturing)file.click();},'small'),button('Clear history',async()=>{if(busy||autoCapturing){status.textContent='Clipboard capture in progress. Try again shortly.';return;}try{if(privateMode)history.clear();else await request('clear');liveFiles.clear();for(const [key,item] of selection)if(item.source==='cached')selection.delete(key);managed=null;paintManagement();await refresh();status.textContent=privateMode?'History cleared.':'History cleared. Favorites kept.';}catch(e){status.textContent=e.message;}},'small'));
-    const access=button('Enable download file access',async()=>{try{const ok=await api.permissions.request({origins:['file:///*']});status.textContent=ok?'Permission granted. Chromium may also require Allow access to file URLs in extension settings.':'Permission not granted. Use Browse files.';}catch{status.textContent='This browser does not support local download reads. Use Browse files.';}},'small');
+    const access=button('Enable download file access',async()=>{try{const ok=await api.permissions.request({origins:['file:///*']});status.textContent=ok?'Permission granted. Chromium may also require Allow access to file URLs in extension settings.':'Permission not granted. Use Browse files.';if(ok)void refreshFolder();}catch{status.textContent='This browser does not support local download reads. Use Browse files.';}},'small');
     footer.append(el('div','sub',privateMode?'Private clipboard history is cleared when this picker closes.':'Files stay local. Paste images here with Ctrl+V.'));if(!privateMode){if(popup)footer.append(access);else footer.append(el('div','sub','To enable local download reads, open the Zen QuickFiles toolbar popup.'));}
     let state={files:[],downloads:[],auto:true},busy=false,autoCapturing=false,refreshId=0;
     let managing=false,managed=null,recentOnly=false,folderConnection;
@@ -301,13 +301,13 @@
     function paintFolder(){
       folderChoices.replaceChildren();
       if(folder.choices?.length>1)for(const x of folder.choices){
-        const b=button(x.name,()=>{folderConnection=x.id;for(const [key,value] of selection)if(value.source==='folder-file')selection.delete(key);folder.files=[];render(true);syncSelection();void refreshFolder();},'small');
+        const b=button(x.name,()=>{if(folderRefresh.disabled||folderConnection===x.id)return;folderConnection=x.id;for(const [key,value] of selection)if(value.source==='folder-file')selection.delete(key);folder.files=[];render(true);syncSelection();void refreshFolder();},'small');
         b.setAttribute('aria-pressed',String(x.id===folder.connection));b.setAttribute('data-qf-folder-choice',x.id);folderChoices.append(b);
       }
       const connected=folder.status==='connected';
       folderManage.disabled=privateMode;
       folderRefresh.disabled=false;folderRefresh.textContent='Refresh';
-      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected?'Manage folder':folder.status==='permission'?'Restore access':'Connect folder'));
+      folderManage.replaceChildren(icon('folder'),document.createTextNode(connected||folder.choices?.length?'Manage folders':folder.status==='permission'?'Restore access':'Connect folder'));
       folderNote.textContent=connected?folder.name+(folder.limited?' · showing up to 250 recent files (scan limit applies)':folder.mode==='path'?' · live files (top level)':' · live folder files'):
         folder.status==='loading'?'Checking folder connection…':folder.status==='unsupported'?'Live folder access unavailable. Use Browse files.':
         folder.status==='permission'?'Folder access needs permission.':folder.status==='error'?folder.error:'Connect your computer’s Downloads folder.';
@@ -317,7 +317,7 @@
       folderRefresh.disabled=true;
       let timer;
       try{const next=await Promise.race([request('folder-list',{previews:prefs.previews,connection:folderConnection}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Folder scan timed out. Retry or reconnect the folder.')),15000);})]);if(id!==folderRequest)return;folder={...next,files:Array.isArray(next?.files)?next.files:[]};folderConnection=folder.connection;}
-      catch(e){if(id!==folderRequest)return;folder={status:'error',error:e.message,name:'',files:[],limited:false};}
+      catch(e){if(id!==folderRequest)return;folder={status:'error',error:e.message,name:'',files:[],limited:false,choices:folder.choices,connection:folderConnection};}
       finally{clearTimeout(timer);}
       // If a previously selected folder file disappears or changes, require a new selection.
       previewCache.clear();

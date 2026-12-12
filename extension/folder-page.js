@@ -3,7 +3,7 @@
   const api=globalThis.browser||chrome,$=id=>document.getElementById(id),choose=$('connect'),renew=$('renew'),remove=$('disconnect'),message=$('message'),pathButton=$('connect-path'),pathInput=$('folder-path');
   if(api.extension?.inIncognitoContext===true){
     $('connection').textContent='Manage folder connections in a regular browser window.';
-    choose.disabled=renew.disabled=remove.disabled=pathButton.disabled=pathInput.disabled=true;
+    choose.disabled=renew.disabled=remove.disabled=pathButton.disabled=pathInput.disabled=$('folder-choice').disabled=true;
     return;
   }
   let record=null,busy=false;const choice=$('folder-choice');
@@ -26,7 +26,7 @@
     remove.hidden=!record;remove.disabled=busy;pathButton.disabled=busy;
   }
   async function run(fn){
-    if(busy)return;busy=true;choose.disabled=renew.disabled=remove.disabled=pathButton.disabled=true;message.textContent='';
+    if(busy)return;busy=true;choice.disabled=choose.disabled=renew.disabled=remove.disabled=pathButton.disabled=true;message.textContent='';
     try{await fn();}catch(e){message.textContent=e.name==='AbortError'?'Folder selection canceled or blocked by the browser.':e.message||'Folder connection failed.';}
     finally{busy=false;try{await refresh();}catch(e){message.textContent=e.message;}}
   }

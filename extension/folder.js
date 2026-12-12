@@ -38,13 +38,15 @@
     return all.filter(x=>x&&x.kind!=='snapshot'&&typeof x.id==='string'&&(x.kind==='path'||x.handle));
   }
   async function get(id){const all=await connections();return id===undefined?all[0]:all.find(x=>x.id===id);}
-  async function add(record){
+  async function autoDisabled(){return (await transaction('readonly',s=>s.get('auto-downloads-disabled')))===true;}
+  async function add(record,automatic=false){
     const d=await db();
     return new Promise((resolve,reject)=>{
       const tx=d.transaction('connection','readwrite'),s=tx.objectStore('connection'),req=s.getAll();
       let error;
       req.onsuccess=()=>{
         const all=req.result.filter(x=>x&&x.kind!=='snapshot'&&(x.kind==='path'||x.handle));
+        if(automatic&&(all.length||req.result.includes(true))){error=Error('Automatic connection no longer needed.');tx.abort();return;}
         if(all.length>=6){error=Error('Connect up to 6 folders. Disconnect one first.');tx.abort();return;}
         if(record.kind==='path'&&all.some(x=>x.url===record.url)){error=Error('This folder is already connected.');tx.abort();return;}
         s.put(record,'folder:'+record.id);
@@ -52,12 +54,13 @@
       tx.oncomplete=()=>resolve(record);tx.onerror=tx.onabort=()=>reject(error||tx.error||Error('Folder connection failed.'));
     });
   }
-  async function connectPath(path){
+  async function connectPath(path,{localIndex,automatic=false}={}){
     if(!globalThis.QFFolderIndex)throw Error('Local-path support unavailable.');
     const url=QFFolderIndex.directoryURL(path);
-    await QFFolderIndex.list(url); // validate permission and directory before saving
+    // Extension pages can list directly; background workers use the authorized offscreen service.
+    await (localIndex||QFFolderIndex.list)(url);
     const record={id:crypto.randomUUID(),kind:'path',url,name:C.name(path.replace(/[\\/]+$/,''))};
-    return add(record);
+    return add(record,automatic);
   }
   async function connect(handle){
     if(handle?.kind!=='directory'||typeof handle.queryPermission!=='function')throw Error('This browser cannot retain a local folder connection.');
@@ -70,6 +73,8 @@
     const d=await db();
     await new Promise((resolve,reject)=>{
       const tx=d.transaction('connection','readwrite'),s=tx.objectStore('connection'),req=s.openCursor();
+      // Respect manual disconnection; never recreate an unwanted folder.
+      s.put(true,'auto-downloads-disabled');
       req.onsuccess=()=>{const cursor=req.result;if(!cursor)return;if(cursor.value?.id===record.id)cursor.delete();cursor.continue();};
       tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Disconnect failed.'));
     });
@@ -179,5 +184,5 @@
     const result=await thumbnail(blob);
     return await get(record.id)?result:null;
   }
-  globalThis.QFFolder={get,connections,connect,connectPath,disconnect,info,list,read,preview,cleanup};
+  globalThis.QFFolder={get,connections,autoDisabled,connect,connectPath,disconnect,info,list,read,preview,cleanup};
 })();
