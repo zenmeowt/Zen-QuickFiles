@@ -88,7 +88,7 @@
     // picker's search shortcut and Escape available while its overlay is open.
     const lostFocus=s?.host.isConnected&&e.type==='keydown'&&e.isTrusted&&
       (e.target===document.body||e.target===document.documentElement)&&
-      (e.key==='Escape'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'));
+      (e.key==='Escape'||s.ui?.searchShortcut(e));
     if(!inside(e,s)&&!lostFocus)return;
     e.stopImmediatePropagation();
     if(e.type==='click'&&e.isTrusted)s.ui?.activate(e);

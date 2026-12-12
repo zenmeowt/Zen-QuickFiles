@@ -34,8 +34,8 @@ test('WASM exports match header packing if compiled',async t=>{
 });
 
 test('appearance preferences normalize safely and preserve valid settings',()=>{
- assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false,density:'comfortable',glass:true,pageSize:10,quickAttach:false,accent:'violet',sectionOrder:'default',checkUpdates:true});
- assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true,density:'comfortable',glass:true,pageSize:10,quickAttach:false,accent:'violet',sectionOrder:'default',checkUpdates:true});
+ assert.deepEqual(C.normalizePrefs(),{layout:'grid',gridSize:120,theme:'dark',sort:'recent',previews:true,sizes:true,hideIncompatible:false,density:'comfortable',glass:true,pageSize:10,quickAttach:false,accent:'violet',sectionOrder:'default',checkUpdates:true,customTheme:{enabled:false,background:'#211c37',accent:'#7958e2',blur:22,opacity:96,radius:16},shortcuts:{search:'mod+f',preview:'alt+p',actions:'shift+f10',attach:'enter'},sectionLayout:[],collapsedSections:[],uploadPresets:[]});
+ assert.deepEqual(C.normalizePrefs({layout:'list',gridSize:157,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true}),{layout:'list',gridSize:160,theme:'light',sort:'largest',previews:false,sizes:false,hideIncompatible:true,density:'comfortable',glass:true,pageSize:10,quickAttach:false,accent:'violet',sectionOrder:'default',checkUpdates:true,customTheme:{enabled:false,background:'#211c37',accent:'#7958e2',blur:22,opacity:96,radius:16},shortcuts:{search:'mod+f',preview:'alt+p',actions:'shift+f10',attach:'enter'},sectionLayout:[],collapsedSections:[],uploadPresets:[]});
  assert.equal(C.normalizePrefs({density:'compact',glass:false}).density,'compact');
  assert.equal(C.normalizePrefs({density:'compact',glass:false}).glass,false);
  assert.equal(C.normalizePrefs({gridSize:999}).gridSize,200);
@@ -226,4 +226,20 @@ test('global folder pages combine authorized connections and skip unavailable on
  assert.equal(normal.total,15);assert.notEqual(normal.snapshot,first.snapshot);
  const blocked=await new Promise(resolve=>listener({op:'history-bulk',action:'delete',ids:['x']},sender,resolve));
  assert.equal(blocked.ok,false);
+});
+
+test('advanced customization normalizes imported data and preserves legacy order',()=>{
+ const p=C.normalizePrefs({customTheme:{enabled:true,background:'url(evil)',accent:'#ABCDEF',blur:999,opacity:0,radius:-10},shortcuts:{search:'alt+f',attach:'unknown'},sectionLayout:['downloads','downloads','wrong','history'],collapsedSections:['folders','wrong'],uploadPresets:[{name:' Design ',query:'ext:png',category:'image',layout:'list',pageSize:20},{name:'design'},{name:'bad\nname'}]});
+ assert.deepEqual(p.customTheme,{enabled:true,background:'#211c37',accent:'#abcdef',blur:30,opacity:94,radius:0});
+ assert.equal(p.shortcuts.search,'alt+f');assert.equal(p.shortcuts.attach,'enter');
+ assert.deepEqual(C.sectionKeys(p),['downloads','history','favorites','folders']);
+ assert.deepEqual(C.sectionKeys(C.normalizePrefs({sectionOrder:'folders'})),['folders','history','favorites','downloads']);
+ assert.deepEqual(p.collapsedSections,['folders']);assert.equal(p.uploadPresets.length,1);
+ assert.equal(p.uploadPresets[0].name,'Design');assert.equal(p.uploadPresets[0].pageSize,20);
+ assert.equal(C.themePalette({background:'#ffffff',accent:'#000000'}).text,'#000000');
+ assert.equal(C.themePalette({background:'#000000',accent:'#ffffff'}).accentText,'#000000');
+ assert.equal(C.shortcutMatches({key:'F',altKey:true},'alt+f'),true);
+ assert.equal(C.shortcutMatches({key:'f',ctrlKey:true,shiftKey:true},'mod+f'),false);
+ assert.equal(C.shortcutMatches({key:'Enter',repeat:true},'enter'),false);
+ assert.equal(C.shortcutMatches({key:'f',altKey:true},'off'),false);
 });

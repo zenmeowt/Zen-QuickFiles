@@ -35,10 +35,11 @@ A fast, local-first file picker for your browser. Find clipboard images, favorit
 | ⬇️ | Downloads | Browse recent completed downloads; refresh without closing the picker. |
 | 🔍 | Smart search | Exact-first typo-tolerant search, metadata filters, and opt-in all-folder search. |
 | ⚡ | Progressive loading | Start with ten files per section; choose 20, 30 or 50 if preferred. |
-| 🎨 | Glass interface | Dark, Light and System themes, four accent colors, grid/list layouts and density controls. |
+| 🎨 | Glass interface | Dark, Light and System themes, custom colors, blur, opacity, corner radius, grid/list layouts and density controls. |
 | 🖱️ | File actions | Right-click a file to preview, select, pin, rename a cached copy or remove it; locate downloads. |
 | 🔒 | Privacy | Local file storage, temporary private history and optional permissions. |
-| ⚙️ | Workflow | Optional double-click attach, drag-and-drop into history, preference backup and website exclusions. |
+| ⚙️ | Workflow | Optional double-click attach, drag-and-drop, customizable shortcuts and section layout, preference backup and website exclusions. |
+| 🎛️ | Upload presets | Save and restore search filters, sort order, view, page size and folder scope without attaching files. |
 | 🗂️ | Collections | Automatic categories, named favorite groups and bulk management. |
 | 🔎 | Rich previews | Images, bounded plain text and supported audio/video; file metadata for other formats. |
 
@@ -102,6 +103,14 @@ Rollback disables the scheduled task to avoid immediately reinstalling the newer
 - **Settings:** Change appearance, page size, ordering, quick attach and automatic capture. Export or import appearance and behavior preferences only (no files, paths or website exclusions).
 - **Website preferences:** Disable QuickFiles from an in-page Settings dialog; re-enable all sites in toolbar Settings.
 
+### Make QuickFiles yours
+
+- **Custom theme:** In Settings, enter background and accent colors as `#RRGGBB`, choose blur (0–30 px), opacity (94–100%) and corner radius (0–24 px), then Apply custom theme. Text colors adapt to the chosen background. Disable custom theme to return to the standard appearance.
+- **Keyboard shortcuts:** Choose one of the supported combinations for search, preview, file actions and attach, or disable a shortcut. Only the open picker responds. Escape, Tab and paste behavior remain available.
+- **Section layout:** Move any section up or down and choose whether it starts collapsed. Individual section toggles in the picker remain temporary. Reset section layout restores the original order.
+- **Upload presets:** Set the desired search, type/collection filter, sort, view, page size, compatible-file filter and folder scope. Open Settings, name the preset, and save it. Choose its button in the picker to restore that workflow. Applying a preset clears selection and does not attach anything. Up to twelve presets can be stored.
+- **Preference backups:** Exports include your customizations and saved search terms, so share them only if you intend to disclose those terms. Private pickers do not load saved upload presets or persist changes.
+
 ### Search examples
 
 | Query | Finds |
@@ -114,7 +123,7 @@ Rollback disables the scheduled task to avoid immediately reinstalling the newer
 | `ext:png size:<2mb` | PNG images under 2 MiB |
 | `after:2026-12-01` | Files dated December 1 onward |
 
-### Keyboard shortcuts
+### Default keyboard shortcuts (customizable in Settings)
 
 | Shortcut | Action |
 |---|---|

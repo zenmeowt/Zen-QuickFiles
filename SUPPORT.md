@@ -20,3 +20,6 @@ When reporting an issue, include extension version, browser version, OS, operati
 
 ## Automatic updates
 See the README for the optional Windows Python updater and one-time scheduled task setup. It only updates a selected unpacked Chromium folder while browsers are closed. The release checksum detects corruption; it is not an independent code signature. Store installation and Firefox signing are separate distribution steps.
+
+## Customization
+If a custom theme is difficult to read, disable it in Settings or use Reset display. Reset display retains shortcut choices and upload presets; use the separate shortcut and preset controls to change those. Saved upload presets contain search terms, not file contents, and applying one clears the current selection. Private windows do not load stored presets.

@@ -1,5 +1,12 @@
 # Zen QuickFiles changelog
 
+## 1.3.0 — Advanced Customization
+- Custom background and accent colors, glass blur and opacity, corner radius, and adaptive foreground colors.
+- Configurable search, preview, file-action and attach shortcuts inside the open picker.
+- Full section ordering and remembered default collapsed sections.
+- Save up to twelve named upload presets with search, filters, sort, view, page size and folder scope; apply without attaching files.
+- Existing appearance defaults, storage, update channel, and browser permissions remain unchanged.
+
 ## 1.2.0 — Intelligent File Management
 - Exact-first typo-tolerant filename search and optional Smart ranking from recent attachment frequency and recency.
 - Opt-in all-folder search, metadata-based smart collections, and named groups for cached favorites.
